@@ -588,5 +588,26 @@
     "navigable": true,
     "orderable": true,
     "searchable": true
+  },
+  {
+    "id": "customfield_10501",
+    "key": "customfield_10501",
+    "name": "Team",
+    "schema": {
+      "type": "team",
+      "custom": "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team",
+      "customId": 10501,
+      "configuration": {
+        "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team": true
+      }
+    },
+    "clauseNames": [
+      "cf[10501]",
+      "Team"
+    ],
+    "custom": true,
+    "navigable": true,
+    "orderable": true,
+    "searchable": true
   }
 ]

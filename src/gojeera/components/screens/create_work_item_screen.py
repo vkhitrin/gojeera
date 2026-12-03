@@ -1086,6 +1086,9 @@ class AddWorkItemScreen(DescriptionActionsMixin, DynamicModalScreen[dict[str, ob
         if custom_type == CustomFieldType.USER_PICKER.value:
             return {'accountId': value}
 
+        elif custom_type in (CustomFieldType.ATLASSIAN_TEAM.value, CustomFieldType.RM_TEAM.value):
+            return value
+
         elif custom_type == CustomFieldType.FLOAT.value:
             if value:
                 try:

@@ -1,0 +1,6 @@
+query GojeeraTeamSiteContext($hosts: [String!]!) {
+  tenantContexts(hostNames: $hosts) {
+    cloudId
+    orgId
+  }
+}

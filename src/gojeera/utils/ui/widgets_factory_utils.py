@@ -1,6 +1,6 @@
 from collections.abc import Callable
 import logging
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalGroup
@@ -15,10 +15,14 @@ from gojeera.widgets.inputs.date_time_input import DateTimeInput
 from gojeera.widgets.inputs.numeric_input import NumericInput
 from gojeera.widgets.inputs.text_input import TextInput
 from gojeera.widgets.inputs.url import URL
+from gojeera.widgets.selection.async_selection import AsyncSelectionWidget
 from gojeera.widgets.selection.multi_select import MultiSelect, extract_sprint_ids
 from gojeera.widgets.selection.selection import SelectionWidget
 from gojeera.widgets.selection.user_picker import UserPicker
 from gojeera.widgets.work_item.work_item_labels import WorkItemLabels
+
+if TYPE_CHECKING:
+    from gojeera.app import JiraApp
 
 logger = logging.getLogger('gojeera')
 
@@ -612,6 +616,45 @@ class WidgetBuilder:
         return WidgetBuilder._wrap_dynamic_field(create_widget, metadata)
 
     @staticmethod
+    def build_team_selection(
+        mode: FieldMode,
+        metadata: FieldMetadata,
+        current_value: Any = None,
+    ) -> Widget:
+        options = AllowedValuesParser.parse_options(metadata.allowed_values)
+        if mode == FieldMode.CREATE and current_value is None:
+            current_value = metadata.default_value
+        selected = WidgetBuilder._extract_update_identifier(current_value)
+        if selected and all(team_id != selected for _, team_id in options):
+            label = (
+                current_value.get('name') or current_value.get('title') or selected
+                if isinstance(current_value, dict)
+                else selected
+            )
+            options.append((str(label), selected))
+
+        def create_widget() -> AsyncSelectionWidget:
+            async def load_team_options() -> list[tuple[str, str]]:
+                response = await cast('JiraApp', widget.app).api.get_atlassian_teams()
+                if not response.success:
+                    raise RuntimeError(response.error or 'Unable to load teams.')
+                return [(team['name'], team['id']) for team in response.result or []]
+
+            widget = AsyncSelectionWidget(
+                **WidgetBuilder._field_kwargs(metadata, mode=mode, original_value=selected),
+                option_loader=load_team_options,
+                options=options,
+                initial_value=selected or Select.NULL,
+                # A required, initially empty picker must wait for team options.
+                allow_blank=True,
+                prompt='',
+                value_key=None,
+            )
+            return widget
+
+        return WidgetBuilder._wrap_dynamic_field(create_widget, metadata)
+
+    @staticmethod
     def build_date(
         mode: FieldMode,
         metadata: FieldMetadata,
@@ -794,7 +837,10 @@ def map_field_to_widget(
     if metadata.is_custom_field:
         custom_type = metadata.custom_type
 
-        if custom_type == CustomFieldType.USER_PICKER.value:
+        if custom_type in (CustomFieldType.ATLASSIAN_TEAM.value, CustomFieldType.RM_TEAM.value):
+            return builder.build_team_selection(mode, metadata, current_value)
+
+        elif custom_type == CustomFieldType.USER_PICKER.value:
             return builder.build_user_picker(mode, metadata, current_value)
 
         elif custom_type == CustomFieldType.FLOAT.value:

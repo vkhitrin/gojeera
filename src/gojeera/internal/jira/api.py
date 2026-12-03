@@ -12,6 +12,7 @@ import re
 import sys
 from time import monotonic
 from typing import TYPE_CHECKING, Any, BinaryIO, TypeVar, cast
+from urllib.parse import urlparse
 
 # https://darren.codes/posts/python-startup-time/
 sys.modules['httpx._main'] = cast(Any, None)
@@ -40,6 +41,7 @@ from gojeera.utils.jira.graphql import (
     GRAPHQL_PROJECT_SPACE_PULL_REQUESTS_QUERY,
     GRAPHQL_WORK_ITEM_PULL_REQUESTS_OAUTH_ERROR,
     GRAPHQL_WORK_ITEM_PULL_REQUESTS_QUERY,
+    load_graphql_document,
 )
 from gojeera.utils.jira.jql import build_work_item_search_jql
 from gojeera.utils.system.logging_utils import build_log_extra
@@ -451,6 +453,58 @@ class JiraAPI:
                 message,
                 context={**context, 'auth_type': self._auth.auth_type},
             )
+
+    async def get_atlassian_teams(self) -> list[dict[str, str]]:
+        """Fetch all teams visible on this site, returning Jira-compatible team IDs."""
+        host = urlparse(self._auth.instance_base_url or self._auth.api_base_url).hostname
+        context_response = await self._graphql_client.execute(
+            load_graphql_document('team_site_context.graphql'), variables={'hosts': [host]}
+        )
+        contexts = context_response.get('data', {}).get('tenantContexts') or []
+        if not contexts or not contexts[0].get('orgId') or not contexts[0].get('cloudId'):
+            raise ServiceInvalidResponseException(
+                'Team site context was not found', remote_payload=context_response
+            )
+        site = contexts[0]
+        org_id = str(site['orgId'])
+        if not org_id.startswith('ari:'):
+            org_id = f'ari:cloud:platform::org/{org_id}'
+
+        teams: dict[str, dict[str, str]] = {}
+        seen_cursors: set[str] = set()
+        after = None
+        while True:
+            response = await self._graphql_client.execute(
+                load_graphql_document('teams.graphql'),
+                variables={'org': org_id, 'site': site['cloudId'], 'after': after},
+            )
+            connection = (response.get('data', {}).get('team') or {}).get('teamSearchV2')
+            if not isinstance(connection, dict) or not isinstance(connection.get('nodes'), list):
+                raise ServiceInvalidResponseException(
+                    'Team search results were not found', remote_payload=response
+                )
+            for node in connection['nodes']:
+                team = node.get('team') or {}
+                team_id = str(team.get('id') or '').removeprefix('ari:cloud:identity::team/')
+                name = team.get('displayName')
+                if team_id and name:
+                    teams[team_id] = {'id': team_id, 'name': str(name)}
+
+            after = self._next_graphql_page_cursor(
+                connection,
+                context={'site': site['cloudId']},
+                remote_payload=response,
+                missing_cursor_message='Team search page is missing an end cursor',
+            )
+            if after is None:
+                return sorted(
+                    teams.values(), key=lambda team: (team['name'].casefold(), team['id'])
+                )
+            if after in seen_cursors:
+                raise ServiceInvalidResponseException(
+                    'Team search returned a repeated cursor', remote_payload=response
+                )
+            seen_cursors.add(after)
 
     async def get_project_repositories(
         self,

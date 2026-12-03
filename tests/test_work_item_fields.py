@@ -17,6 +17,7 @@ from gojeera.internal.jira.controller import APIControllerResponse
 from gojeera.internal.jira.factories import WorkItemFactory
 from gojeera.internal.jira.work_item_permissions import VIEW_WATCHERS_PERMISSIONS
 from gojeera.widgets.button_with_metadata import ButtonWithMetadata
+from gojeera.widgets.selection.async_selection import AsyncSelectionWidget
 
 from .test_helpers import (
     choose_select_option,
@@ -362,6 +363,62 @@ async def loaded_fields_widget_with_priority(pilot):
     return fields_widget
 
 
+def enable_additional_fields(configuration):
+    configuration.enable_updating_additional_fields = True
+
+
+async def open_work_item_and_view_team_field(pilot):
+    await open_work_item_and_view_fields(pilot)
+    fields = pilot.app.screen.query_one(WorkItemFields)
+    await wait_until(lambda: bool(fields.query('#customfield_10501')), timeout=3.0)
+    await pilot.app.workers.wait_for_complete()
+    picker = fields.query_one('#customfield_10501', AsyncSelectionWidget)
+    assert ('Wyvern Wing', picker.value) in picker._options
+    assert any(label == 'Phoenix Guard' for label, _value in picker._options)
+    assert not picker.disabled
+    assert not picker.value_has_changed
+    picker.scroll_visible(animate=False)
+    picker.focus()
+    await pilot.pause()
+    return fields, picker
+
+
+async def open_team_dropdown(pilot):
+    _fields, picker = await open_work_item_and_view_team_field(pilot)
+    await pilot.press('enter')
+    await wait_until(lambda: picker.expanded, timeout=3.0)
+
+
+async def modify_team_field(pilot):
+    fields, picker = await open_work_item_and_view_team_field(pilot)
+    await choose_select_option(pilot, direction='up')
+    assert ('Phoenix Guard', picker.value) in picker._options
+    assert fields._build_payload_for_update()['customfield_10501'] == picker.value
+    await wait_until(lambda: fields.has_pending_changes, timeout=3.0)
+
+
+async def clear_team_field(pilot):
+    fields, picker = await open_work_item_and_view_team_field(pilot)
+    await pilot.press('enter', 'home', 'enter')
+    assert picker.value is Select.NULL
+    assert fields._build_payload_for_update()['customfield_10501'] is None
+    await wait_until(lambda: fields.has_pending_changes, timeout=3.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'scenario',
+    [open_work_item_and_view_team_field, open_team_dropdown, modify_team_field, clear_team_field],
+)
+async def test_team_field_fixture_scenarios(
+    scenario, mock_configuration, mock_jira_api_with_search_results, mock_user_info
+):
+    enable_additional_fields(mock_configuration)
+    app = JiraApp(settings=mock_configuration, user_info=mock_user_info)
+    async with app.run_test(size=(120, 60)) as pilot:
+        await scenario(pilot)
+
+
 async def priority_edit_context(pilot):
     await open_work_item_and_view_fields(pilot)
 
@@ -499,6 +556,40 @@ async def discard_priority_field_change_and_verify_restored(
         ),
         timeout=3.0,
     )
+
+
+class TestWorkItemTeamFields:
+    @with_snapshot_assertion(
+        open_work_item_and_view_team_field,
+        terminal_size=(120, 60),
+        configure_configuration=enable_additional_fields,
+    )
+    def test_team_field_initial_state(self):
+        pass
+
+    @with_snapshot_assertion(
+        open_team_dropdown,
+        terminal_size=(120, 60),
+        configure_configuration=enable_additional_fields,
+    )
+    def test_team_field_dropdown(self):
+        pass
+
+    @with_snapshot_assertion(
+        modify_team_field,
+        terminal_size=(120, 60),
+        configure_configuration=enable_additional_fields,
+    )
+    def test_team_field_pending_change(self):
+        pass
+
+    @with_snapshot_assertion(
+        clear_team_field,
+        terminal_size=(120, 60),
+        configure_configuration=enable_additional_fields,
+    )
+    def test_team_field_cleared(self):
+        pass
 
 
 class TestWorkItemFields:

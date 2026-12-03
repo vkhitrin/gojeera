@@ -1,0 +1,17 @@
+query GojeeraTeams($org: ID!, $site: String!, $after: String) {
+  team {
+    teamSearchV2(organizationId: $org, siteId: $site, first: 100, after: $after)
+      @optIn(to: "Team-search-v2") {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        team {
+          id
+          displayName
+        }
+      }
+    }
+  }
+}

@@ -37,6 +37,8 @@ class CustomFieldType(Enum):
     )
     GH_EPIC_LINK = 'com.pyxis.greenhopper.jira:gh-epic-link'
     GH_SPRINT = 'com.pyxis.greenhopper.jira:gh-sprint'
+    ATLASSIAN_TEAM = 'com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team'
+    RM_TEAM = 'com.atlassian.teams:rm-teams-custom-field-team'
 
 
 class BaseField:

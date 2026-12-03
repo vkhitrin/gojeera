@@ -6,6 +6,7 @@ from gojeera.utils.data.fields import (
     BaseField,
     BaseUpdateField,
     configure_select_field_for_mode,
+    normalized_selection_value,
     optional_selection_value_has_changed,
     require_create_mode,
     require_update_mode,
@@ -40,7 +41,9 @@ class SelectionWidget(VimSelect, BaseField, BaseUpdateField):
         field_supports_update: bool = True,
         allow_blank: bool = True,
         prompt: str | None = None,
+        value_key: str | None = 'id',
     ):
+        self.value_key = value_key
         display_prompt = prompt or ''
         select_value = original_value if mode == SelectionFieldMode.UPDATE else initial_value
         if select_value is None:
@@ -66,14 +69,18 @@ class SelectionWidget(VimSelect, BaseField, BaseUpdateField):
             field_supports_update=field_supports_update,
         )
 
-    def get_value_for_update(self) -> dict | None:
+    def get_value_for_update(self) -> dict | str | None:
         require_update_mode(self.mode, 'get_value_for_update()')
-        return selection_update_payload(self.selection, 'id')
+        if self.value_key is None:
+            return normalized_selection_value(self.value)
+        return selection_update_payload(self.selection, self.value_key)
 
-    def get_value_for_create(self) -> dict | None:
+    def get_value_for_create(self) -> dict | str | None:
         require_create_mode(self.mode, 'get_value_for_create()')
+        if self.value_key is None:
+            return normalized_selection_value(self.value)
         if self.value and self.value != Select.NULL:
-            return {'id': self.value}
+            return {self.value_key: self.value}
         return None
 
     @property

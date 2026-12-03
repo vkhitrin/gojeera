@@ -156,10 +156,28 @@
         "type": "date",
         "system": "duedate"
       }
+    },
+    {
+      "fieldId": "customfield_10501",
+      "key": "customfield_10501",
+      "name": "Team",
+      "required": false,
+      "operations": [
+        "set"
+      ],
+      "schema": {
+        "type": "team",
+        "custom": "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team",
+        "customId": 10501,
+        "configuration": {
+          "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team": true
+        }
+      },
+      "autoCompleteUrl": "https://example.atlassian.acme.net/gateway/api/v1/recommendations"
     }
   ],
-  "maxResults": 10,
+  "maxResults": 11,
   "startAt": 0,
-  "total": 10,
+  "total": 11,
   "results": []
 }

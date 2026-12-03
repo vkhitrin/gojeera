@@ -627,7 +627,16 @@
         "id": "10727",
         "value": "Engineering"
       }
-    ]
+    ],
+    "customfield_10501": {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "Wyvern Wing",
+      "title": "Wyvern Wing",
+      "avatarUrl": "https://avatar.example.com/team-wyvern.svg",
+      "isVisible": true,
+      "isVerified": false,
+      "isShared": true
+    }
   },
   "editmeta": {
     "fields": {
@@ -1190,6 +1199,24 @@
           "system": "workratio",
           "type": "number"
         }
+      },
+      "customfield_10501": {
+        "fieldId": "customfield_10501",
+        "key": "customfield_10501",
+        "name": "Team",
+        "required": false,
+        "operations": [
+          "set"
+        ],
+        "schema": {
+          "type": "team",
+          "custom": "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team",
+          "customId": 10501,
+          "configuration": {
+            "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team": true
+          }
+        },
+        "autoCompleteUrl": "https://example.atlassian.acme.net/gateway/api/v1/recommendations"
       }
     }
   }

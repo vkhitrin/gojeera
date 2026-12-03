@@ -1058,6 +1058,8 @@ def mock_graphql_project_repositories(
 
     def handler(request):
         payload = json.loads(request.content)
+        if (team_response := graphql_team_response(payload)) is not None:
+            return team_response
         variables = payload.get('variables', {})
         if 'projectKey' in variables:
             return Response(
@@ -1080,6 +1082,31 @@ def mock_graphql_project_repositories(
 @pytest.fixture
 def mock_jira_graphql_project_repositories():
     return mock_graphql_project_repositories
+
+
+def graphql_team_response(payload: dict) -> Response | None:
+    query = payload.get('query', '')
+    if 'GojeeraTeamSiteContext' in query:
+        return Response(200, json=load_fixture('jira_graphql_team_site_context.json'))
+    if 'GojeeraTeams' in query:
+        return Response(200, json=load_fixture('jira_graphql_teams.json'))
+    return None
+
+
+def mock_graphql_teams(*, site: str = 'https://example.atlassian.acme.net'):
+    def handler(request):
+        payload = json.loads(request.content)
+        response = graphql_team_response(payload)
+        if response is None:
+            raise AssertionError(f'Unexpected GraphQL query: {payload.get("query")}')
+        return response
+
+    return respx.post(f'{site}/gateway/api/graphql').mock(side_effect=handler)
+
+
+@pytest.fixture
+def mock_jira_graphql_teams():
+    return mock_graphql_teams
 
 
 def mock_project_issue_types_metadata(metadata_args: dict[str, Any]) -> None:
@@ -2009,6 +2036,7 @@ async def mock_jira_api_sync(
 
     async with respx.mock:
         setup_common_mocks(**mock_support_common_mocks_args)
+        mock_graphql_teams()
         mock_search_empty(mock_jira_search_empty)
         mock_approximate_count_empty()
         mock_configuration_endpoint(mock_jira_configuration)
@@ -2705,6 +2733,7 @@ async def mock_jira_api_with_create_work_item(
             mock_engineering_createmeta_fields=mock_engineering_createmeta_fields,
         )
         mock_fields_endpoints(mock_jira_fields, mock_jira_fields_search)
+        mock_graphql_teams()
         respx.get(
             'https://example.atlassian.acme.net/rest/agile/1.0/board',
             params={'projectKeyOrId': 'ENG', 'type': 'scrum', 'startAt': 0, 'maxResults': 50},

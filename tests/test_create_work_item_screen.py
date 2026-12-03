@@ -2,9 +2,12 @@ import asyncio
 import json
 from pathlib import Path
 
+import pytest
+
 from gojeera.app import JiraApp
 from gojeera.components.screens.create_work_item_screen import AddWorkItemScreen
 from gojeera.utils.ui.widgets_factory_utils import DynamicFieldWrapper
+from gojeera.widgets.selection.async_selection import AsyncSelectionWidget
 from gojeera.widgets.selection.selection import SelectionWidget
 
 from .test_helpers import (
@@ -139,6 +142,57 @@ async def fill_save_and_search_work_item(pilot):
         work_item_key='ENG-8',
         expected_summary=ENG_8_SUMMARY,
     )
+
+
+async def open_create_team_dropdown(pilot):
+    await fill_required_fields(pilot)
+    await pilot.app.workers.wait_for_complete()
+    screen = pilot.app.screen
+    assert isinstance(screen, AddWorkItemScreen)
+    picker = screen.query_one('#customfield_10501', AsyncSelectionWidget)
+    assert picker.selection is None
+    assert any(label == 'Wyvern Wing' for label, _value in picker._options)
+    picker.scroll_visible(animate=False)
+    picker.focus()
+    await pilot.press('enter')
+    await wait_until(lambda: picker.expanded, timeout=3.0)
+
+
+async def select_create_team(pilot):
+    await open_create_team_dropdown(pilot)
+    await pilot.press('end', 'enter')
+    screen = pilot.app.screen
+    assert isinstance(screen, AddWorkItemScreen)
+    picker = screen.query_one('#customfield_10501', AsyncSelectionWidget)
+    assert ('Wyvern Wing', picker.value) in picker._options
+    assert screen._collect_create_payload()['customfield_10501'] == picker.value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('scenario', [open_create_team_dropdown, select_create_team])
+async def test_create_team_fixture_scenarios(
+    scenario, mock_configuration, mock_jira_api_with_create_work_item, mock_user_info
+):
+    mock_configuration.enable_creating_additional_fields = True
+    app = JiraApp(settings=mock_configuration, user_info=mock_user_info)
+    async with app.run_test(size=(120, 50)) as pilot:
+        await scenario(pilot)
+
+
+class TestCreateWorkItemTeamField:
+    def test_create_team_dropdown(
+        self, snap_compare, mock_configuration, mock_jira_api_with_create_work_item, mock_user_info
+    ):
+        mock_configuration.enable_creating_additional_fields = True
+        app = JiraApp(settings=mock_configuration, user_info=mock_user_info)
+        assert snap_compare(app, terminal_size=(120, 50), run_before=open_create_team_dropdown)
+
+    def test_create_team_selected(
+        self, snap_compare, mock_configuration, mock_jira_api_with_create_work_item, mock_user_info
+    ):
+        mock_configuration.enable_creating_additional_fields = True
+        app = JiraApp(settings=mock_configuration, user_info=mock_user_info)
+        assert snap_compare(app, terminal_size=(120, 50), run_before=select_create_team)
 
 
 class TestCreateWorkItemScreen:

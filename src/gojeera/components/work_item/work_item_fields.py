@@ -62,6 +62,7 @@ from gojeera.widgets.inputs.text_input import TextInput
 from gojeera.widgets.inputs.time_tracking import TimeTrackingValues, TimeTrackingWidget
 from gojeera.widgets.inputs.url import URL
 from gojeera.widgets.navigation.extended_jumper import set_jump_mode
+from gojeera.widgets.selection.async_selection import AsyncSelectionWidget
 from gojeera.widgets.selection.multi_select import MultiSelect, extract_sprint_entries
 from gojeera.widgets.selection.popup_menu import PopupMenu, PopupMenuItem
 from gojeera.widgets.selection.selection import SelectionWidget
@@ -111,7 +112,6 @@ class WorkItemUnsupportedUpdateFieldKeys(Enum):
     REPORTER = 'reporter'
     PROJECT = 'project'
     WORK_ITEM_TYPE = 'issuetype'
-    TEAM = 'team'
     ENVIRONMENT = 'environment'
 
 
@@ -1816,6 +1816,11 @@ class WorkItemFields(Container, can_focus=False):
                     elif current_value is not None:
                         selection_id = str(current_value)
 
+                    if isinstance(dynamic_widget, AsyncSelectionWidget) and selection_id:
+                        options = self._normalize_dynamic_allowed_values([current_value])
+                        label = options[0][0] if options else selection_id
+                        dynamic_widget.ensure_option(label, selection_id)
+
                     dynamic_widget._original_value = selection_id
                     try:
                         dynamic_widget.value = selection_id if selection_id else Select.NULL
@@ -1917,7 +1922,9 @@ class WorkItemFields(Container, can_focus=False):
             if dynamic_widget is None:
                 continue
 
-            if isinstance(dynamic_widget, SelectionWidget):
+            if isinstance(dynamic_widget, AsyncSelectionWidget):
+                dynamic_widget.refresh_options()
+            elif isinstance(dynamic_widget, SelectionWidget):
                 options = self._normalize_dynamic_allowed_values(field_data.get('allowedValues'))
                 dynamic_widget.set_options(options)
             elif isinstance(dynamic_widget, MultiSelect) and not isinstance(

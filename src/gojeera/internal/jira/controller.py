@@ -103,6 +103,7 @@ PROJECT_DEVELOPMENT_FEATURE_DISABLED_ERROR = (
 )
 PULL_REQUEST_KEY_LOOKUP_CONCURRENCY = 8
 CACHE_REFRESH_FAILURE_RETRY_SECONDS = 60.0
+ATLASSIAN_TEAMS_CACHE_TTL_SECONDS = 300.0
 PROJECT_PULL_REQUEST_CACHE_TTL_SECONDS = 60.0
 WORK_ITEM_TOOLTIP_CACHE_TTL_SECONDS = 60.0
 WORK_ITEM_TOOLTIP_CACHE_MAX_ENTRIES = 256
@@ -178,6 +179,7 @@ class APIController:
         self._cache_refresh_retry_after: dict[tuple[Any, ...], float] = {}
         self._project_pull_requests_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         self._project_repositories_cache: dict[str, tuple[float, list[JiraProjectRepository]]] = {}
+        self._atlassian_teams_cache: tuple[float, list[dict[str, str]]] | None = None
         self._project_releases_cache: dict[
             tuple[str, int | None, str | None, str | None],
             tuple[float, list[JiraProjectRelease]],
@@ -1074,6 +1076,25 @@ class APIController:
                 }
             ),
         )
+
+    async def get_atlassian_teams(self, *, _coalesced: bool = False) -> APIControllerResponse:
+        """Load team dropdown options, sharing requests and caching successful results."""
+        if not _coalesced:
+            return await self._coalesce_request(
+                ('atlassian-teams',), lambda: self.get_atlassian_teams(_coalesced=True)
+            )
+        cached = self._atlassian_teams_cache
+        if cached is not None and cached[0] > monotonic():
+            return APIControllerResponse(result=list(cached[1]))
+        try:
+            async with self._client_with_api_token_fallback() as client:
+                teams = await client.get_atlassian_teams()
+        except Exception as e:
+            details = self._extract_exception_details(e)
+            self.logger.error('Unable to retrieve Atlassian teams', extra=details.extra)
+            return APIControllerResponse(success=False, error=details.message)
+        self._atlassian_teams_cache = (monotonic() + ATLASSIAN_TEAMS_CACHE_TTL_SECONDS, teams)
+        return APIControllerResponse(result=list(teams))
 
     async def get_project_repositories(
         self,

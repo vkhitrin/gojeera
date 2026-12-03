@@ -184,6 +184,13 @@ ignore_users_without_email: true
 
 ### Custom Fields
 
+Atlassian Team fields use a single-select dropdown when additional fields are
+enabled. Team options are loaded from the site's Teams GraphQL API and cached
+for five minutes. The current team stays available even when it is missing
+from the search results. Optional Team fields can be cleared. If an API-token
+fallback profile is configured for OAuth authentication, it is used to load
+the team options.
+
 ```yaml
 enable_sprint_selection: true
 enable_updating_additional_fields: false

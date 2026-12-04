@@ -1,4 +1,6 @@
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 from unittest.mock import Mock
 
 import pytest
@@ -9,7 +11,9 @@ from gojeera.internal.store.cache import (
     CACHE_TTL_GLOBAL_SETTINGS,
     CACHE_TTL_PROJECTS_WITH_RELEASES,
     CACHE_TTL_SERVER_INFO,
+    SQLITE_BUSY_RETRY_DELAY_SECONDS,
     ApplicationCache,
+    RetryingSQLiteConnection,
 )
 
 ENGINEERING_PROJECT = jira_models.JiraProject(
@@ -43,6 +47,35 @@ def cache(cache_path: Path):
         yield instance
     finally:
         instance.close()
+
+
+def test_sqlite_retry_waits_for_a_contended_write(cache_path, monkeypatch):
+    with (
+        closing(sqlite3.connect(cache_path, timeout=0)) as writer,
+        closing(
+            sqlite3.connect(cache_path, timeout=0, factory=RetryingSQLiteConnection)
+        ) as connection,
+    ):
+        writer.execute('CREATE TABLE entries (id INTEGER)')
+        writer.execute('BEGIN IMMEDIATE')
+        sleep = Mock(side_effect=lambda _delay: writer.rollback())
+        monkeypatch.setattr('gojeera.internal.store.cache.time.sleep', sleep)
+
+        connection.execute('INSERT INTO entries VALUES (1)')
+
+        sleep.assert_called_once_with(SQLITE_BUSY_RETRY_DELAY_SECONDS)
+        assert connection.execute('SELECT id FROM entries').fetchall() == [(1,)]
+
+
+def test_sqlite_retry_raises_unrelated_errors_without_waiting(monkeypatch):
+    sleep = Mock()
+    monkeypatch.setattr('gojeera.internal.store.cache.time.sleep', sleep)
+
+    with closing(sqlite3.connect(':memory:', factory=RetryingSQLiteConnection)) as connection:
+        with pytest.raises(sqlite3.OperationalError, match='no such table: busy_items'):
+            connection.execute('SELECT * FROM busy_items')
+
+    sleep.assert_not_called()
 
 
 def test_cache_construction_and_profile_selection_defer_pruning(tmp_path, monkeypatch):

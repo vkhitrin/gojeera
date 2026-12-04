@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 
 from gojeera.internal.jira.controller import APIController
@@ -19,6 +19,7 @@ from gojeera.utils.jira.jql import quote_jql_string
 ForYouSection = Literal['due', 'updated', 'mentions']
 
 SEARCH_FIELDS = ['summary', 'status', 'issuetype', 'duedate', 'updated']
+MENTION_SCAN_TIMEOUT_SECONDS = 55.0
 
 
 @dataclass
@@ -34,6 +35,7 @@ class ForYouResult:
     error: str | None = None
     limited: bool = False
     failed_comment_items: int = 0
+    timed_out: bool = False
 
 
 def contains_mention(node: object, account_id: str) -> bool:
@@ -49,11 +51,7 @@ def contains_mention(node: object, account_id: str) -> bool:
 
 
 def _utc(value: datetime) -> datetime:
-    return (
-        value.replace(tzinfo=timezone.utc)
-        if value.tzinfo is None
-        else value.astimezone(timezone.utc)
-    )
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 class ForYouService:
@@ -62,6 +60,10 @@ class ForYouService:
         self.config = config
 
     async def _search(self, jql: str, limit: int) -> tuple[list[JiraWorkItem], bool]:
+        prepared = await self.api.prepare_work_item_search(jql_query=jql)
+        if not prepared.success or prepared.result is None:
+            raise ValueError(prepared.error or 'Search failed.')
+
         items: dict[str, JiraWorkItem] = {}
         token: str | None = None
         seen_tokens: set[str] = set()
@@ -71,6 +73,7 @@ class ForYouService:
                 fields=SEARCH_FIELDS,
                 limit=min(100, limit - len(items)),
                 next_page_token=token,
+                prepared_search_kwargs=prepared.result,
             )
             if not response.success:
                 raise ValueError(response.error or 'Search failed.')
@@ -100,7 +103,7 @@ class ForYouService:
                         note='Mentions unavailable: current user is not loaded. Refresh to retry.',
                         error='Current user is not loaded.',
                     )
-                return await self._mentions(account_id, _utc(now or datetime.now(timezone.utc)))
+                return await self._mentions(account_id, _utc(now or datetime.now(UTC)))
             if section == 'due':
                 jql = (
                     'assignee = currentUser() AND statusCategory != Done '
@@ -134,10 +137,15 @@ class ForYouService:
         # Quote the account ID as a Lucene phrase, then quote that phrase for JQL.
         # The text index selects candidates only; comments still require ADF verification.
         phrase = quote_jql_string(quote_jql_string(account_id))
-        items, limited = await self._search(
-            f'updated >= -{self.config.recent_days}d AND comment ~ {phrase} ORDER BY updated DESC',
-            self.config.mention_scan_items,
-        )
+        jql = f'updated >= -{self.config.recent_days}d AND comment ~ {phrase} ORDER BY updated DESC'
+        deadline = asyncio.get_running_loop().time() + MENTION_SCAN_TIMEOUT_SECONDS
+        try:
+            async with asyncio.timeout_at(deadline):
+                items, limited = await self._search(jql, self.config.mention_scan_items)
+        except TimeoutError:
+            error = 'Timed out while searching Jira for mentions.'
+            return ForYouResult(note=f'{error} Refresh to retry.', error=error, timed_out=True)
+
         semaphore = asyncio.Semaphore(4)
 
         async def scan(item: JiraWorkItem) -> tuple[ForYouEntry | None, bool, bool]:
@@ -147,14 +155,23 @@ class ForYouService:
                 except Exception:
                     return None, False, True
 
-        scanned = await asyncio.gather(*(scan(item) for item in items))
+        timed_out = False
+        try:
+            async with asyncio.timeout_at(deadline), asyncio.TaskGroup() as scans:
+                tasks = [scans.create_task(scan(item)) for item in items]
+                # Propagate a cancelled scan so the task group also cancels its siblings.
+                scanned = await asyncio.gather(*tasks)
+        except TimeoutError:
+            timed_out = True
+            scanned = [task.result() for task in tasks if not task.cancelled()]
+
         entries = [entry for entry, _, _ in scanned if entry is not None]
         entries.sort(key=lambda entry: entry.activity_at or cutoff, reverse=True)
         failed = sum(failed for _, _, failed in scanned)
         capped = sum(capped for _, capped, _ in scanned)
         note = (
             f'Verified mention matches: {len(entries)}. '
-            f'Best effort: scanned {len(items) - failed}/{len(items)} account-ID search candidates, '
+            f'Best effort: scanned {len(scanned) - failed}/{len(items)} account-ID search candidates, '
             f'up to {self.config.comments_per_item} newest comments each. '
             f'Mentions in comments created or edited within {self.config.recent_days} days; '
             'an edit does not prove the mention itself is new. Descriptions are not scanned. '
@@ -169,17 +186,20 @@ class ForYouService:
             note += f' Comment scan incomplete for {capped} items.'
         if failed:
             note += f' Comments unavailable for {failed} items; refresh to retry.'
+        if timed_out:
+            note += ' Mention scan timed out. Refresh to retry.'
         if len(entries) > self.config.items_per_section:
             note += f' Showing the latest {self.config.items_per_section} matching items.'
         if not items:
             note += ' No account-ID comment-search candidates found.'
-        if not entries:
+        if not entries and not timed_out:
             note += ' No verified mentions found in scanned comments.'
         return ForYouResult(
             entries[: self.config.items_per_section],
             note,
-            limited=limited or len(entries) > self.config.items_per_section,
+            limited=limited or timed_out or len(entries) > self.config.items_per_section,
             failed_comment_items=failed,
+            timed_out=timed_out,
         )
 
     async def _scan_comments(

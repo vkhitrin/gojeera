@@ -55,6 +55,7 @@ CACHE_STALE_PROJECTS_WITH_RELEASES = 86400
 MIGRATION_SUFFIX = '.sql'
 SQLITE_BUSY_RETRIES = 3
 SQLITE_BUSY_RETRY_DELAY_SECONDS = 0.05
+SQLITE_PRIMARY_ERROR_CODE_MASK = 0xFF
 T = TypeVar('T')
 
 CACHE_TYPES = {
@@ -124,21 +125,19 @@ class RetryingSQLiteConnection(sqlite3.Connection):
         )
 
     @staticmethod
-    def _retry_sqlite_operation(operation):
-        last_error: sqlite3.OperationalError | None = None
-        for attempt in range(SQLITE_BUSY_RETRIES + 1):
+    def _retry_sqlite_operation(operation: Callable[[], T]) -> T:
+        for attempt in range(1, SQLITE_BUSY_RETRIES + 1):
             try:
                 return operation()
             except sqlite3.OperationalError as error:
-                if 'locked' not in str(error).lower() and 'busy' not in str(error).lower():
+                error_code = getattr(error, 'sqlite_errorcode', None)
+                if error_code is None or (error_code & SQLITE_PRIMARY_ERROR_CODE_MASK) not in (
+                    sqlite3.SQLITE_BUSY,
+                    sqlite3.SQLITE_LOCKED,
+                ):
                     raise
-                last_error = error
-                if attempt == SQLITE_BUSY_RETRIES:
-                    break
-                time.sleep(SQLITE_BUSY_RETRY_DELAY_SECONDS * (attempt + 1))
-        if last_error is not None:
-            raise last_error
-        raise RuntimeError('SQLite operation failed without an exception')
+                time.sleep(SQLITE_BUSY_RETRY_DELAY_SECONDS * attempt)
+        return operation()
 
 
 class ApplicationCache:

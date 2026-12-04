@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from datetime import date
 from inspect import isawaitable
 import itertools
@@ -108,6 +109,13 @@ WORK_ITEM_WORKLOG_BINDINGS = [
         show=True,
     ),
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedSearch:
+    api: APIController
+    criteria: dict[str, Any]
+    arguments: dict[str, Any]
 
 
 def get_panel_command_provider() -> type[Provider]:
@@ -307,6 +315,7 @@ class WorkspaceMixin(App):
         self._pending_work_item_navigation_target: WorkItemNavigationTarget | None = None
         self._active_search_data: dict | None = None
         self._active_search_term: str | None = None
+        self._prepared_search: _PreparedSearch | None = None
         self._pending_search_count_task: asyncio.Task[APIControllerResponse] | None = None
         self._active_work_item_load_key: str | None = None
         self._comments_loading_worker: Worker | None = None
@@ -809,6 +818,7 @@ class WorkspaceMixin(App):
         search_term: str | None = None,
         page: int | None = None,
         search_data: dict | None = None,
+        reuse_prepared_search: bool = False,
     ) -> WorkItemSearchResult:
         del page
         effective_search_data = search_data or self.unified_search_bar.get_search_data()
@@ -879,28 +889,32 @@ class WorkspaceMixin(App):
             'work_item_type': search_field_work_item_type,
             'jql_query': jql_query,
         }
-        prepared_search = await self.api.prepare_work_item_search(**search_api_kwargs)
-        if not prepared_search.success or prepared_search.result is None:
-            self.notify(
-                prepared_search.error or 'JQL validation failed',
-                severity='warning',
-            )
-            return WorkItemSearchResult(total=0, start=0, end=0, response=None)
+        api = self.api
+        prepared = self._prepared_search if reuse_prepared_search else None
+        if prepared is None or prepared.api is not api or prepared.criteria != search_api_kwargs:
+            self._prepared_search = None
+            preparation = await api.prepare_work_item_search(**search_api_kwargs)
+            if not preparation.success or preparation.result is None:
+                self.notify(
+                    preparation.error or 'JQL validation failed',
+                    severity='warning',
+                )
+                return WorkItemSearchResult(total=0, start=0, end=0, response=None)
+            prepared = _PreparedSearch(api, search_api_kwargs, preparation.result)
 
-        prepared_search_kwargs = cast(dict[str, Any], prepared_search.result)
-        search_request = self.api.search_work_items(
+        search_request = api.search_work_items(
             **search_api_kwargs,
             search_in_active_sprint=False,
             next_page_token=next_page_token,
             limit=CONFIGURATION.get().search_results_per_page,
-            prepared_search_kwargs=prepared_search_kwargs,
+            prepared_search_kwargs=prepared.arguments,
         )
         self._pending_search_count_task = None
         if calculate_total:
             self._pending_search_count_task = asyncio.create_task(
-                self.api.count_work_items(
+                api.count_work_items(
                     **search_api_kwargs,
-                    prepared_search_kwargs=prepared_search_kwargs,
+                    prepared_search_kwargs=prepared.arguments,
                 )
             )
         response = await search_request
@@ -922,6 +936,7 @@ class WorkspaceMixin(App):
             if calculate_total:
                 self._record_recent_search(jql_query, mode)
 
+        self._prepared_search = prepared
         result: JiraWorkItemSearchResponse = response.result
         estimated_total_work_items: int = 0
         total_is_fresh = False
@@ -1099,6 +1114,7 @@ class WorkspaceMixin(App):
             self.begin_search_request(page_number=page, show_pagination=use_active_search)
 
             if work_item_key:
+                self._prepared_search = None
                 results = await self._search_single_work_item(work_item_key)
             else:
                 results = await self._search_work_items(
@@ -1107,6 +1123,7 @@ class WorkspaceMixin(App):
                     search_term=search_term,
                     page=page,
                     search_data=effective_search_data,
+                    reuse_prepared_search=use_active_search and not recalculate_total,
                 )
 
             if results.response is None and use_active_search:
@@ -1178,6 +1195,7 @@ class WorkspaceMixin(App):
         self._cancel_pending_search_count()
         self._active_search_data = None
         self._active_search_term = None
+        self._prepared_search = None
         self.search_results_container.clear_search()
 
         if self.focused is self.search_results_list:

@@ -8,6 +8,7 @@ if TYPE_CHECKING:
 from textual import on, work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.geometry import Size
 from textual.widget import Widget
 from textual.widgets import Button, Input, Label, Select, Static, TextArea
 from textual.widgets._select import InvalidSelectValueError
@@ -510,11 +511,16 @@ class AddWorkItemScreen(DescriptionActionsMixin, DynamicModalScreen[dict[str, ob
 
         self._set_primary_field_containers_display(False)
         self.dynamic_fields_container.display = False
+        self.watch(self.modal_form_scroll, 'virtual_size', self._on_form_content_size, init=False)
         self.initialize_dynamic_modal()
         if self._project_key:
             self.call_after_refresh(self._initialize_prefilled_form)
         else:
             self.call_after_refresh(lambda: focus_first_available(self.project_selector))
+
+    def _on_form_content_size(self, previous: Size, current: Size) -> None:
+        if previous.height != current.height:
+            self.schedule_dynamic_modal_layout()
 
     def apply_dynamic_modal_layout(self) -> None:
         content_height = sum(

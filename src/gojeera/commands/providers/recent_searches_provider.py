@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from gojeera.commands.providers import recent_items_provider
+
+if TYPE_CHECKING:
+    from gojeera.app import JiraApp
 
 RECENT_SEARCHES_PALETTE_ID = 'recent-searches'
 RECENT_SEARCHES_ACTION_LABEL = 'Recent Searches'
@@ -21,8 +24,6 @@ class RecentSearchesProvider(recent_items_provider.RecentItemsProvider):
         jql = _item_key_value
 
         async def run_recent_search() -> None:
-            from gojeera.app import JiraApp
-
             app = cast('JiraApp', self.app)
             app.active_sub_command_palette_id = None
             await app.action_run_recent_search(jql)

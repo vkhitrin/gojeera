@@ -21,7 +21,10 @@ async def test_for_you_fixture_driven_tab_state(for_you_app, mock_jira_api_for_y
         screen = await prepare_for_you_tab(pilot, section, state)
         pane = screen.query_one(f'#for-you-{section}', TabPane)
         table = screen.query_one(f'#{section}-table', ExtendedTable)
-        assert sorted(state.searches) == ['due', 'mentions', 'updated']
+        expected_searches = (
+            ['due', 'mentions', 'updated'] if section == 'mentions' else ['due', 'updated']
+        )
+        assert sorted(state.searches) == expected_searches
         assert list(pane.children) == [table]
         assert screen.tabs.get_tab(pane).tooltip is None
 
@@ -39,17 +42,21 @@ async def test_for_you_fixture_driven_tab_state(for_you_app, mock_jira_api_for_y
             assert table.row_count == (
                 FOR_YOU_ROW_COUNTS[section] if state.mode == 'populated' else 0
             )
-            if state.mode == 'empty':
+            if state.mode == 'empty' or section != 'mentions':
                 assert state.comment_keys == []
-            else:
-                assert sorted(state.comment_keys) == ['ENG-104', 'ENG-105', 'SUP-22']
+            if state.mode == 'populated':
                 due = screen.query_one('#due-table', ExtendedTable)
                 assert due.get_row_at(1)[1].plain == 'Review [release] readiness checklist'
                 assert due.get_row_at(0)[3].plain == '2026-06-29'
+            if state.mode == 'populated' and section == 'mentions':
+                assert sorted(state.comment_keys) == ['ENG-104', 'ENG-105', 'SUP-22']
                 mentions = screen.query_one('#mentions-table', ExtendedTable)
                 assert [
                     mentions.get_row_at(index)[0].plain for index in range(mentions.row_count)
                 ] == ['ENG-104', 'SUP-22']
                 assert mentions.get_row_at(0)[3].plain == '2026-07-01 05:00'
                 assert mentions.get_row_at(1)[3].plain == '2026-06-30 19:30'
+                await pilot.press('[', ']')
+                assert screen.tabs.active == 'for-you-mentions'
+                assert state.searches.count('mentions') == 1
         await pilot.press('escape')

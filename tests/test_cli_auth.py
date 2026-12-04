@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 import sys
 import time
 from types import SimpleNamespace
@@ -648,7 +648,7 @@ def test_refresh_oauth2_access_token_on_startup_updates_settings(monkeypatch):
     profile = _oauth2_profile().model_copy(
         update={
             'oauth2_access_token_expiration_timestamp': int(
-                (datetime.now(timezone.utc) + timedelta(hours=1)).timestamp()
+                (datetime.now(UTC) + timedelta(hours=1)).timestamp()
             )
         }
     )

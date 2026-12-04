@@ -1,8 +1,35 @@
+import subprocess
+import sys
+
 from gojeera.utils.data.mappings import get_nested
 from gojeera.utils.markdown.adf_helpers import text_to_adf
 
 
 class TestMarkdownToAdfConversion:
+    def test_editing_markdown_defers_the_adf_renderer(self):
+        subprocess.run(
+            [
+                sys.executable,
+                '-c',
+                (
+                    'import sys\n'
+                    'from gojeera.utils.markdown.adf_helpers import text_to_adf\n'
+                    'text_to_adf("Example")\n'
+                    'assert "atlas_doc_parser.api" not in sys.modules\n'
+                ),
+            ],
+            check=True,
+        )
+
+    def test_reference_links_do_not_carry_over_between_documents(self):
+        first = text_to_adf('[label][ref]\n\n[ref]: https://example.com/first')
+        second = text_to_adf('[label][ref]')
+
+        assert first['content'][0]['content'][0]['marks'][0]['attrs']['href'] == (
+            'https://example.com/first'
+        )
+        assert second['content'][0]['content'] == [{'type': 'text', 'text': '[label][ref]'}]
+
     def test_convert_markdown(self, work_item_markdown_description):
         adf = text_to_adf(work_item_markdown_description)
 

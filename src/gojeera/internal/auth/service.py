@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 import os
 
 import httpx
@@ -59,7 +59,7 @@ class AuthService:
 
         expiration_timestamp = token_response.access_token_expiration_timestamp
         if expiration_timestamp is not None:
-            current_time = now or datetime.now(timezone.utc)
+            current_time = now or datetime.now(UTC)
             if expiration_timestamp <= int(current_time.timestamp()):
                 self._oauth2_access_token_cache.pop(self._oauth2_cache_key(profile), None)
                 return None
@@ -130,7 +130,7 @@ class AuthService:
         if expiration_timestamp is None:
             return True
 
-        current_time = now or datetime.now(timezone.utc)
+        current_time = now or datetime.now(UTC)
         refresh_cutoff = current_time + refresh_window
         return expiration_timestamp <= int(refresh_cutoff.timestamp())
 

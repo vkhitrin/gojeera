@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from time import monotonic
-from typing import NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 from rich.text import Text
 from textual.command import DiscoveryHit, Hit, Hits, Provider
@@ -13,6 +13,9 @@ from gojeera.widgets.layout.sub_palette import (
     mark_command_palette_notice,
     mark_sub_command_palette_hit,
 )
+
+if TYPE_CHECKING:
+    from gojeera.app import JiraApp
 
 JQL_FILTERS_PALETTE_ID = 'jql-filters'
 JQL_FILTERS_ACTION_LABEL = 'Quick Navigation > JQL Filters'
@@ -37,8 +40,6 @@ class JQLFiltersProvider(Provider):
 
     def _build_callback(self, expression: str):
         async def run_filter() -> None:
-            from gojeera.app import JiraApp
-
             app = cast('JiraApp', self.app)
             app.active_sub_command_palette_id = None
             await app.action_run_jql_filter(expression)
@@ -46,8 +47,6 @@ class JQLFiltersProvider(Provider):
         return run_filter
 
     async def _get_jql_filters(self) -> list[JiraFilterDict]:
-        from gojeera.app import JiraApp
-
         app = cast('JiraApp', self.app)
         config = CONFIGURATION.get()
         filters = list(config.jql_filters or [])
@@ -80,8 +79,6 @@ class JQLFiltersProvider(Provider):
         return getattr(self.app, 'active_sub_command_palette_id', None) == JQL_FILTERS_PALETTE_ID
 
     async def _iter_filters(self) -> list[PreparedJQLFilter]:
-        from gojeera.app import JiraApp
-
         app = cast('JiraApp', self.app)
         config = CONFIGURATION.get()
         user = app.atlassian_context.user_info

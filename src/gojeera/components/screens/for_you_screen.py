@@ -53,6 +53,10 @@ class ForYouScreen(ExtendedModalScreen[str]):
     }
     """
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._mentions_requested = False
+
     @property
     def tabs(self) -> ExtendedTabbedContent:
         return self.query_one('#for-you-tabs', ExtendedTabbedContent)
@@ -104,12 +108,24 @@ class ForYouScreen(ExtendedModalScreen[str]):
     def action_next_tab(self) -> None:
         self._shift_active_tab(1)
 
+    @on(ExtendedTabbedContent.TabActivated, '#for-you-tabs')
+    def on_mentions_tab_activated(self, event: ExtendedTabbedContent.TabActivated) -> None:
+        if event.pane.id == 'for-you-mentions' and not self._mentions_requested:
+            self._mentions_requested = True
+            self._refresh_sections('mentions')
+
     def action_refresh_feed(self) -> None:
+        sections: tuple[ForYouSection, ...] = ('due', 'updated')
+        if self._mentions_requested:
+            sections += ('mentions',)
+        self._refresh_sections(*sections)
+
+    def _refresh_sections(self, *sections: ForYouSection) -> None:
         app = cast('JiraApp', self.app)
         service = ForYouService(app.api, CONFIGURATION.get().for_you)
         user = app.atlassian_context.user_info
         account_id = user.account_id if user else None
-        for section, _ in SECTIONS:
+        for section in sections:
             self.query_one(f'#{section}-table', ExtendedTable).clear()
             self.query_one(f'#for-you-{section}', TabPane).loading = True
             self.run_worker(
@@ -150,7 +166,13 @@ class ForYouScreen(ExtendedModalScreen[str]):
                 severity='error',
             )
             return
-        if result.failed_comment_items:
+        if result.timed_out:
+            self.notify(
+                'Mention scan timed out. Refresh to retry.',
+                title=title,
+                severity='warning',
+            )
+        elif result.failed_comment_items:
             self.notify(
                 f'Comments unavailable for {result.failed_comment_items} item(s). Refresh to retry.',
                 title=title,

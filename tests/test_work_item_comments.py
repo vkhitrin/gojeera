@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock
 
 from httpx import Response
@@ -153,7 +153,7 @@ async def test_comment_pagination_converts_and_mounts_only_the_new_page(
                 id=f'page-1-{index}',
                 author=author,
                 body=f'Existing {index}',
-                updated=datetime(2026, 8, 8 - index, tzinfo=timezone.utc),
+                updated=datetime(2026, 8, 8 - index, tzinfo=UTC),
             )
             for index in range(2)
         ]
@@ -172,7 +172,7 @@ async def test_comment_pagination_converts_and_mounts_only_the_new_page(
             id='page-2-1',
             author=author,
             body='Older page',
-            updated=datetime(2026, 8, 1, tzinfo=timezone.utc),
+            updated=datetime(2026, 8, 1, tzinfo=UTC),
         )
 
         comments_widget.comments = [*existing, older_comment]
@@ -187,9 +187,11 @@ async def test_comment_pagination_converts_and_mounts_only_the_new_page(
         assert len(mount_call.args) == 1
 
 
-async def test_comment_edit_still_rebuilds_the_existing_comment_list(
+@pytest.mark.parametrize('edited_index', [0, 1])
+async def test_comment_edit_reuses_unchanged_widgets_and_keeps_selection(
     monkeypatch,
     comment_widget_context,
+    edited_index,
 ) -> None:
     async with comment_widget_context() as (_pilot, comments_widget):
         author = JiraUser(account_id='user-1', active=True, display_name='User One')
@@ -198,7 +200,7 @@ async def test_comment_edit_still_rebuilds_the_existing_comment_list(
                 id=f'edit-{index}',
                 author=author,
                 body=f'Before {index}',
-                updated=datetime(2026, 8, 7 - index, tzinfo=timezone.utc),
+                updated=datetime(2026, 8, 7 - index, tzinfo=UTC),
             )
             for index in range(2)
         ]
@@ -206,30 +208,73 @@ async def test_comment_edit_still_rebuilds_the_existing_comment_list(
         await wait_until(lambda: comments_widget.displayed_count == 2, timeout=3.0)
 
         previous_containers = list(comments_widget.comment_containers)
+        scroll_view = comments_widget.comments_scroll_view
+        assert scroll_view.select_comment_at(0)
         convert = Mock(wraps=_convert_comment_bodies)
         monkeypatch.setattr(
             'gojeera.components.work_item.work_item_comments._convert_comment_bodies',
             convert,
         )
         edited = WorkItemComment(
-            id='edit-0',
+            id=existing[edited_index].id,
             author=author,
             body='After edit',
-            updated=datetime(2026, 8, 8, tzinfo=timezone.utc),
+            updated=(
+                existing[0].updated if edited_index == 0 else datetime(2026, 8, 8, tzinfo=UTC)
+            ),
         )
 
-        comments_widget.comments = [edited, existing[1]]
+        unchanged_index = 1 - edited_index
+        comments_widget.comments = [edited, existing[unchanged_index]]
         await wait_until(
             lambda: (
                 len(comments_widget.comment_containers) == 2
-                and comments_widget.comment_containers[0] is not previous_containers[0]
+                and comments_widget.comment_containers[0]._comment_body == 'After edit'
             ),
             timeout=3.0,
         )
 
         convert.assert_called_once()
         converted_comments = convert.call_args.args[0]
-        assert [comment.id for comment in converted_comments] == ['edit-0', 'edit-1']
+        assert converted_comments == [edited]
+        assert comments_widget.comment_containers[1] is previous_containers[unchanged_index]
+        assert list(scroll_view.children) == comments_widget.comment_containers
+        assert scroll_view.selected_comment is not None
+        assert scroll_view.selected_comment._comment_id == 'edit-0'
+
+
+async def test_comment_edit_preserves_scroll_position(comment_widget_context) -> None:
+    async with comment_widget_context() as (pilot, comments_widget):
+        author = JiraUser(account_id='user-1', active=True, display_name='User One')
+        existing = [
+            WorkItemComment(
+                id=f'comment-{index}',
+                author=author,
+                body=f'Comment {index}\n\nAdditional context.',
+                updated=datetime(2026, 8, 8, 0, 20 - index, tzinfo=UTC),
+            )
+            for index in range(20)
+        ]
+        comments_widget.comments = existing
+        await wait_until(lambda: comments_widget.displayed_count == len(existing))
+        scroll_view = comments_widget.comments_scroll_view
+        await pilot.pause()
+        scroll_view.scroll_to(y=scroll_view.max_scroll_y // 2, animate=False, immediate=True)
+        await pilot.pause()
+        previous_y = scroll_view.scroll_y
+        assert previous_y > 0
+
+        edited = WorkItemComment(
+            id=existing[-1].id,
+            author=author,
+            body='Edited comment\n\nAdditional context.',
+            updated=datetime(2026, 8, 8, 1, tzinfo=UTC),
+        )
+        comments_widget.comments = [*existing[:-1], edited]
+        await wait_until(lambda: comments_widget.comment_containers[0]._comment_id == edited.id)
+        await pilot.pause()
+
+        assert scroll_view.scroll_y == previous_y
 
 
 def test_assigning_work_item_does_not_preload_comment_permissions() -> None:
@@ -526,8 +571,8 @@ async def open_comments_tab_and_hover_attachment_tooltip(pilot):
                 display_name='Rook Hydra',
                 email='rook.hydra@acme.example.com',
             ),
-            created=datetime(2026, 2, 5, 11, 23, tzinfo=timezone.utc),
-            updated=datetime(2026, 2, 5, 11, 23, tzinfo=timezone.utc),
+            created=datetime(2026, 2, 5, 11, 23, tzinfo=UTC),
+            updated=datetime(2026, 2, 5, 11, 23, tzinfo=UTC),
             body=_adf_doc(
                 {
                     'type': 'paragraph',

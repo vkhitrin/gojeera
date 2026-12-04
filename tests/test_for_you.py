@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import cast
 from unittest.mock import AsyncMock, Mock
 
@@ -8,6 +8,7 @@ import pytest
 from textual.widgets import TabPane
 
 from gojeera.components.screens.for_you_screen import ForYouScreen
+from gojeera.internal.jira import for_you
 from gojeera.internal.jira.controller import APIController, APIControllerResponse
 from gojeera.internal.jira.for_you import ForYouService, contains_mention
 from gojeera.internal.models.jira import JiraUser, WorkItemStatus
@@ -24,7 +25,7 @@ from gojeera.widgets.navigation.extended_tabbed_content import ExtendedTabbedCon
 
 from .test_helpers import wait_until
 
-NOW = datetime(2026, 7, 1, 12, tzinfo=timezone.utc)
+NOW = datetime(2026, 7, 1, 12, tzinfo=UTC)
 USER = JiraUser(account_id='me', active=True, display_name='Me')
 
 
@@ -74,6 +75,7 @@ def comments_page(comments, offset=0, total=None):
 
 def service(config=None):
     api = Mock(spec=APIController)
+    api.prepare_work_item_search = AsyncMock(return_value=APIControllerResponse(result={}))
     api.search_work_items = AsyncMock(return_value=search_page([item()]))
     api.get_comments = AsyncMock(return_value=comments_page([]))
     return ForYouService(cast(APIController, api), config or ForYouConfig()), api
@@ -146,6 +148,24 @@ async def test_search_paginates_deduplicates_and_reports_truncation():
     assert api.search_work_items.call_count == 2
     assert api.search_work_items.call_args.kwargs['next_page_token'] == 'page-2'
     assert api.search_work_items.call_args.kwargs['limit'] == 1
+    api.prepare_work_item_search.assert_awaited_once()
+    prepared = api.prepare_work_item_search.return_value.result
+    assert all(
+        call.kwargs['prepared_search_kwargs'] is prepared
+        for call in api.search_work_items.await_args_list
+    )
+
+
+async def test_for_you_validation_failure_skips_the_search_request():
+    feed, api = service()
+    api.prepare_work_item_search = AsyncMock(
+        return_value=APIControllerResponse(success=False, error='Invalid filter')
+    )
+
+    result = await feed.load('due', 'me', now=NOW)
+
+    assert result.error == 'Invalid filter'
+    api.search_work_items.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -218,6 +238,47 @@ async def test_mentions_limits_partial_failures_sorting_and_timezone():
     assert result.limited
     assert result.failed_comment_items == 1
     assert api.get_comments.call_count == 3
+
+
+async def test_mention_search_timeout_reports_error_without_requesting_comments(monkeypatch):
+    feed, api = service()
+    monkeypatch.setattr(for_you, 'MENTION_SCAN_TIMEOUT_SECONDS', 0)
+
+    async def stalled_search(**_kwargs):
+        await asyncio.Event().wait()
+
+    api.search_work_items = AsyncMock(side_effect=stalled_search)
+
+    result = await feed.load('mentions', 'me', now=NOW)
+
+    assert result.timed_out
+    assert result.error == 'Timed out while searching Jira for mentions.'
+    api.get_comments.assert_not_awaited()
+
+
+async def test_mention_scan_timeout_keeps_completed_results_and_cancels_pending_work(monkeypatch):
+    feed, api = service()
+    monkeypatch.setattr(for_you, 'MENTION_SCAN_TIMEOUT_SECONDS', 0.05)
+    api.search_work_items.return_value = search_page([item('ENG-1'), item('ENG-2')])
+    stalled_scan_cancelled = asyncio.Event()
+
+    async def get_comments(key, **_kwargs):
+        if key == 'ENG-1':
+            return comments_page([comment(mention())])
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stalled_scan_cancelled.set()
+
+    api.get_comments = AsyncMock(side_effect=get_comments)
+
+    result = await feed.load('mentions', 'me', now=NOW)
+
+    assert [entry.work_item.key for entry in result.entries] == ['ENG-1']
+    assert result.timed_out and result.limited
+    assert result.error is None
+    assert 'scanned 1/2' in result.note
+    assert stalled_scan_cancelled.is_set()
 
 
 @pytest.mark.asyncio
@@ -341,7 +402,7 @@ async def test_mentions_paginate_only_targeted_candidates_with_configured_window
 @pytest.mark.asyncio
 @pytest.mark.parametrize('has_mention', [True, False])
 async def test_mentions_render_without_tab_tooltips(jira_app, monkeypatch, has_mention):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     account_id = jira_app.atlassian_context.user_info.account_id
     raw_comment = {
         'id': '1',
@@ -367,10 +428,10 @@ async def test_mentions_render_without_tab_tooltips(jira_app, monkeypatch, has_m
     async with jira_app.run_test(size=(100, 30)) as pilot:
         await jira_app.action_show_for_you()
         screen = jira_app.screen
-        await wait_until(lambda: not screen.query_one('#for-you-mentions', TabPane).loading)
         await pilot.pause()
         await pilot.press(']', ']')
         await pilot.pause()
+        await wait_until(lambda: not screen.query_one('#for-you-mentions', TabPane).loading)
         assert screen.query_one(ExtendedTabbedContent).active == 'for-you-mentions'
         table = screen.query_one('#mentions-table', ExtendedTable)
         assert table.row_count == int(has_mention)
@@ -411,8 +472,9 @@ async def test_modal_command_palette_refresh_open_and_close(jira_app, monkeypatc
         assert app.screen is screen  # Exclusive modal guard.
         calls = search.call_count
         await pilot.press('ctrl+r')
-        await wait_until(lambda: search.call_count >= calls + 3)
+        await wait_until(lambda: search.call_count >= calls + 2)
         await wait_until(lambda: table.row_count == 1)
+        assert all('comment ~' not in call.kwargs['jql_query'] for call in search.call_args_list)
         table.focus()
         await pilot.press('enter')
         await wait_until(lambda: load.await_count == 1)
@@ -445,6 +507,13 @@ async def test_modal_renders_other_sections_while_mentions_load_and_cancels_on_c
     async with app.run_test(size=(100, 30)) as pilot:
         await app.action_show_for_you()
         screen = app.screen
+        await wait_until(lambda: screen.query_one('#due-table', ExtendedTable).row_count == 1)
+        assert not started.is_set()
+        assert not screen.query_one('#for-you-mentions', TabPane).loading
+        await pilot.press('ctrl+r')
+        await wait_until(lambda: screen.query_one('#due-table', ExtendedTable).row_count == 1)
+        assert not started.is_set()
+        await pilot.press(']', ']')
         await wait_until(started.is_set)
         assert screen.query_one('#due-table', ExtendedTable).row_count == 1
         assert not screen.query_one('#for-you-due', TabPane).loading
@@ -476,6 +545,7 @@ async def test_modal_loading_resets_after_results_or_errors(jira_app, monkeypatc
         await jira_app.action_show_for_you()
         screen = jira_app.screen
         await pilot.pause()
+        await pilot.press(']', ']')
         panes = list(screen.query(TabPane))
         assert all(pane.loading for pane in panes)
         modal_background = screen.query_one('#modal_outer').styles.background
@@ -493,7 +563,7 @@ async def test_modal_loading_resets_after_results_or_errors(jira_app, monkeypatc
         await pilot.press('ctrl+r')
         assert all(pane.loading for pane in panes)
         assert all(tabs.get_tab(pane).tooltip is None for pane in panes)
-        await pilot.press(']')
+        await pilot.press('[')
         assert screen.query_one(ExtendedTabbedContent).active == 'for-you-updated'
         await pilot.press('[')
         assert screen.query_one(ExtendedTabbedContent).active == 'for-you-due'

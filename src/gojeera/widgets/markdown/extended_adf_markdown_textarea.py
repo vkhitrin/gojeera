@@ -24,12 +24,12 @@ logger = logging.getLogger('gojeera')
 ADF_WARNING_LOOKUP_DELAY_SECONDS = 0.15
 
 
-def _adf_warnings_for_text(text: str) -> list[str]:
+def _adf_warnings_for_text(text: str) -> list[str] | None:
     try:
         _, warnings = text_to_adf(text, track_warnings=True)
         return warnings
     except Exception:
-        return []
+        return None
 
 
 class ExtendedADFMarkdownTextArea(Vertical, BaseField):
@@ -119,6 +119,9 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
         self._initial_wrap_width_hint = initial_wrap_width_hint
         self._suppress_initial_textarea_change = bool(initial_text)
         self._adf_warnings: list[str] = []
+        self._preview_source: str | None = None
+        self._warning_result: tuple[str, list[str]] | None = None
+        self._pending_warning_text: str | None = None
         self._warning_timer: Timer | None = None
         self._warning_worker: Worker | None = None
 
@@ -203,14 +206,15 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
         if event.pane.id == f'{self.id}-preview-tab':
             try:
                 current_text = self.textarea.text if hasattr(self.textarea, 'text') else ''
-                if current_text.strip():
-                    preview_text = render_task_checkboxes(current_text)
+                if current_text != self._preview_source:
+                    preview_text = (
+                        render_task_checkboxes(current_text)
+                        if current_text.strip()
+                        else '_No content to preview_'
+                    )
                     self.markdown_preview.update(preview_text)
-
-                    self._schedule_adf_warning_check(current_text, delay=0)
-                else:
-                    self.markdown_preview.update('_No content to preview_')
-                    self._schedule_adf_warning_check('')
+                    self._preview_source = current_text
+                self._schedule_adf_warning_check(current_text, delay=0)
             except Exception:
                 pass
 
@@ -258,14 +262,27 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
         *,
         delay: float = ADF_WARNING_LOOKUP_DELAY_SECONDS,
     ) -> None:
+        if text == self._pending_warning_text and (delay > 0 or self._warning_worker is not None):
+            return
+
         self._warning_timer, self._warning_worker = cancel_delayed_lookup(
             self._warning_timer,
             self._warning_worker,
         )
-        self._adf_warnings = []
-        self._update_warning_display()
-        self._update_tab_label()
-        if not text.strip():
+        self._pending_warning_text = None
+        cached = self._warning_result
+        use_cached_warnings = cached is not None and cached[0] == text
+        warnings = cached[1] if use_cached_warnings else []
+        if warnings != self._adf_warnings:
+            self._adf_warnings = warnings
+            self._update_warning_display()
+            self._update_tab_label()
+        if use_cached_warnings or not text.strip():
+            return
+
+        self._pending_warning_text = text
+        if delay == 0:
+            self._warning_worker = self.run_worker(self._check_adf_warnings_async(text))
             return
 
         self._warning_timer = schedule_delayed_lookup(
@@ -277,9 +294,14 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
 
     async def _check_adf_warnings_async(self, text: str) -> None:
         warnings = await asyncio.to_thread(_adf_warnings_for_text, text)
+        if text == self._pending_warning_text:
+            self._pending_warning_text = None
+            self._warning_timer = None
+            self._warning_worker = None
         if text != self._text:
             return
-        self._adf_warnings = warnings
+        self._warning_result = (text, warnings) if warnings is not None else None
+        self._adf_warnings = warnings or []
         self._update_warning_display()
         self._update_tab_label()
 
@@ -288,6 +310,9 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
             self._warning_timer,
             self._warning_worker,
         )
+        self._pending_warning_text = None
+        self._preview_source = None
+        self._warning_result = None
 
     def _update_warning_display(self) -> None:
         try:

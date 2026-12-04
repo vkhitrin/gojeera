@@ -161,7 +161,7 @@ The conversion from ADF to Markdown follows these steps (in order):
 8. **`replace_status_with_colored_text()`** - Add internal status placeholders
 9. **`replace_decision_with_styled_text()`** - Add internal decision placeholders
 10. **`atlas_doc_parser.parse_node().to_markdown()`** - Core ADF→Markdown
-   conversion
+   conversion. The renderer loads when this conversion first runs.
 11. **Postprocessing**:
     - Strip extra blank lines in code blocks
     - Strip leading newlines
@@ -179,7 +179,8 @@ The conversion from ADF to Markdown follows these steps (in order):
       GitHub alerts
     - **`_normalize_single_cell_tables()`** - Rewrite single-row/single-cell
       table output from `| A<br> |` to `| A |` + `|-|` so Markdown→ADF parsing
-      recognizes it as a table
+      recognizes it as a table. The normalizer skips matching on lines without
+      the literal `<br>` marker.
 
 ### Sanitization Notes
 
@@ -193,7 +194,9 @@ The conversion from ADF to Markdown follows these steps (in order):
 
 The conversion from Markdown to ADF follows these steps:
 
-1. **`markdown-it-py` parsing** - Parse markdown with GFM + tasklists plugin enabled
+1. **`markdown-it-py` parsing** - Parse Markdown with GFM and the tasklists
+   plugin. Each thread reuses its configured parser and starts each parse with
+   fresh document state.
 2. **Token tree traversal** - Walk the token tree in `_convert_tokens_to_adf()`
 3. **Special handlers**:
    - **`_convert_task_list_tokens()`** - Convert task lists (uses tasklists
@@ -204,7 +207,8 @@ The conversion from Markdown to ADF follows these steps:
    - **`_convert_inline_tokens()`** - Convert inline content with marks support
      - Links matching `/jira/people/<account_id>` are converted to `mention`
        nodes
-4. **Validation** - Track warnings for unsupported patterns (optional)
+4. **Validation** - Track warnings for unsupported patterns (optional). The
+   editor reuses its latest warning result when the draft text matches.
 
 ## Mentions Implementation
 

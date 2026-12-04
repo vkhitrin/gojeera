@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Empty, Queue
 import secrets
@@ -346,7 +346,7 @@ def _post_token_request(
         ),
         expires_in=expires_in,
         access_token_expiration_timestamp=(
-            int((datetime.now(timezone.utc) + timedelta(seconds=expires_in)).timestamp())
+            int((datetime.now(UTC) + timedelta(seconds=expires_in)).timestamp())
             if expires_in is not None
             else None
         ),

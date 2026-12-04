@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from gojeera.commands.providers.project_provider import ProjectSubPaletteProvider
 from gojeera.internal.models.jira import JiraProject
+
+if TYPE_CHECKING:
+    from gojeera.app import JiraApp
 
 RELEASES_PALETTE_ID = 'project-releases'
 RELEASES_ACTION_LABEL = 'View Releases'
@@ -25,8 +28,6 @@ class ReleaseCommandProvider(ProjectSubPaletteProvider):
 
     def _build_project_callback(self, project: JiraProject):
         async def open_project_releases() -> None:
-            from gojeera.app import JiraApp
-
             app = cast('JiraApp', self.app)
             app.active_sub_command_palette_id = None
             await app.action_view_project_releases(project.key)
@@ -34,8 +35,6 @@ class ReleaseCommandProvider(ProjectSubPaletteProvider):
         return open_project_releases
 
     async def _load_projects_with_releases(self) -> list[JiraProject]:
-        from gojeera.app import JiraApp
-
         app = cast('JiraApp', self.app)
         response = await app.api.search_projects_with_releases(
             on_page=self._publish_projects_with_releases,

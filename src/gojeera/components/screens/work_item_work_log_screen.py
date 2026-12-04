@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 
 from textual import on
@@ -146,7 +146,7 @@ class WorkItemWorkLogScreen(ExtendedModalScreen[dict]):
         started_dt = None
         if started_str := data.get('started'):
             try:
-                started_dt = datetime.fromisoformat(started_str).replace(tzinfo=timezone.utc)
+                started_dt = datetime.fromisoformat(started_str).replace(tzinfo=UTC)
             except (ValueError, TypeError) as e:
                 self.notify(f'Invalid started date format: {e}', severity='error', title='Worklog')
                 return

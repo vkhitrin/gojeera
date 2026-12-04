@@ -1,6 +1,6 @@
 from abc import abstractmethod
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import humanize
@@ -22,7 +22,7 @@ async def get_recent_cache_items(
 def format_relative_timestamp(value: object, action: str) -> str | None:
     if not isinstance(value, int | float):
         return None
-    timestamp = datetime.fromtimestamp(float(value), tz=timezone.utc)
+    timestamp = datetime.fromtimestamp(float(value), tz=UTC)
     return f'Last {action} {humanize.naturaltime(timestamp)}'
 
 

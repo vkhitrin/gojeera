@@ -46,7 +46,7 @@ async def test_refresh_cancels_inflight_sections_without_stale_rows_or_notificat
         monkeypatch.setattr(for_you_app, 'notify', notify)
         await for_you_app.action_show_for_you()
         screen = for_you_app.screen
-        await pilot.press(']')
+        await pilot.press(']', ']', '[')
         for generation in range(1, 4):
             await wait_until(
                 lambda expected=generation: all(attempts[s] == expected for s in FOR_YOU_SECTIONS)

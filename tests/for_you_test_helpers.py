@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 from typing import cast
@@ -22,7 +22,7 @@ from gojeera.widgets.layout.extended_table import ExtendedTable
 
 from .test_helpers import wait_until
 
-FOR_YOU_NOW = datetime(2026, 7, 1, 12, tzinfo=timezone.utc)
+FOR_YOU_NOW = datetime(2026, 7, 1, 12, tzinfo=UTC)
 FOR_YOU_ACCOUNT_ID = '555000:11111111-1111-1111-1111-111111111111'
 FOR_YOU_SECTIONS: tuple[ForYouSection, ...] = ('due', 'updated', 'mentions')
 FOR_YOU_ROW_COUNTS = {'due': 3, 'updated': 3, 'mentions': 2}
@@ -99,20 +99,22 @@ async def prepare_for_you_tab(
     app = cast(JiraApp, pilot.app)
     await app.action_show_for_you()
     screen = cast(ForYouScreen, app.screen)
-    await wait_until(lambda: len(state.searches) == 3)
-    if state.mode == 'loading':
-        assert all(pane.loading for pane in screen.query(TabPane))
-    else:
-        await wait_until(lambda: all(not pane.loading for pane in screen.query(TabPane)))
-        for tab in FOR_YOU_SECTIONS:
-            count = FOR_YOU_ROW_COUNTS[tab] if state.mode == 'populated' else 0
-            assert screen.query_one(f'#{tab}-table', ExtendedTable).row_count == count
+    await wait_until(lambda: set(state.searches) == {'due', 'updated'})
     await pilot.pause()
     screen.tabs.tabs_widget.focus()
     for _ in range(FOR_YOU_SECTIONS.index(section)):
         await pilot.press(']')
     await pilot.pause()
     assert screen.tabs.active == f'for-you-{section}'
+    requested = FOR_YOU_SECTIONS if section == 'mentions' else FOR_YOU_SECTIONS[:2]
+    await wait_until(lambda: set(state.searches) == set(requested))
+    if state.mode == 'loading':
+        assert all(screen.query_one(f'#for-you-{tab}', TabPane).loading for tab in requested)
+    else:
+        await wait_until(lambda: all(not pane.loading for pane in screen.query(TabPane)))
+        for tab in requested:
+            count = FOR_YOU_ROW_COUNTS[tab] if state.mode == 'populated' else 0
+            assert screen.query_one(f'#{tab}-table', ExtendedTable).row_count == count
     if state.mode != 'loading':
         screen.query_one(f'#{section}-table', ExtendedTable).focus()
     await pilot.pause()

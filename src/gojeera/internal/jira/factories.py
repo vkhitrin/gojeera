@@ -2,8 +2,6 @@ from datetime import date
 import logging
 from typing import Any
 
-from dateutil.parser import isoparse
-
 from gojeera.internal.models.jira import (
     Attachment,
     JiraProject,
@@ -27,6 +25,9 @@ from gojeera.utils.data.fields import (
     get_sprint_field_id_from_editmeta,
 )
 from gojeera.utils.data.mappings import get_nested
+from gojeera.utils.jira.dates import parse_jira_datetime
+
+_KNOWN_WORK_ITEM_FIELDS = frozenset(field.value for field in JiraWorkItemGenericFields)
 
 logger = logging.getLogger('gojeera')
 
@@ -113,7 +114,7 @@ class WorkItemFactory:
                     id=item.get('id'),
                     filename=item.get('filename'),
                     size=item.get('size'),
-                    created=isoparse(item.get('created')) if item.get('created') else None,
+                    created=parse_jira_datetime(item.get('created')),
                     mime_type=item.get('mimeType'),
                     author=creator,
                 )
@@ -134,10 +135,7 @@ class WorkItemFactory:
         editmeta = data.get('editmeta', {}) or {}
         custom_fields_values = get_custom_fields_values(fields, editmeta.get('fields', {})) or None
 
-        additional_fields: dict[str, Any] = get_additional_fields_values(
-            fields,
-            [item.value for item in JiraWorkItemGenericFields],
-        )
+        additional_fields = get_additional_fields_values(fields, _KNOWN_WORK_ITEM_FIELDS)
 
         sprint: JiraSprint | None = None
         if editmeta:
@@ -175,16 +173,8 @@ class WorkItemFactory:
             )
             if project
             else None,
-            created=(
-                isoparse(fields.get(JiraWorkItemGenericFields.CREATED.value))
-                if fields.get(JiraWorkItemGenericFields.CREATED.value)
-                else None
-            ),
-            updated=(
-                isoparse(fields.get(JiraWorkItemGenericFields.UPDATED.value))
-                if fields.get(JiraWorkItemGenericFields.UPDATED.value)
-                else None
-            ),
+            created=parse_jira_datetime(fields.get(JiraWorkItemGenericFields.CREATED.value)),
+            updated=parse_jira_datetime(fields.get(JiraWorkItemGenericFields.UPDATED.value)),
             priority=WorkItemPriority(
                 id=_optional_string(priority.get('id')) or '',
                 name=_optional_string(priority.get('name')) or '',
@@ -216,9 +206,9 @@ class WorkItemFactory:
                 if fields.get(JiraWorkItemGenericFields.RESOLUTION.value)
                 else None
             ),
-            resolution_date=isoparse(fields.get(JiraWorkItemGenericFields.RESOLUTION_DATE.value))
-            if fields.get(JiraWorkItemGenericFields.RESOLUTION_DATE.value)
-            else None,
+            resolution_date=parse_jira_datetime(
+                fields.get(JiraWorkItemGenericFields.RESOLUTION_DATE.value)
+            ),
             labels=fields.get(JiraWorkItemGenericFields.LABELS.value, [])
             if fields.get(JiraWorkItemGenericFields.LABELS.value)
             else None,
@@ -278,8 +268,8 @@ def build_comments(raw_comments: list[dict]) -> list[WorkItemComment]:
                 WorkItemComment(
                     id=str(comment.get('id', '')),
                     author=WorkItemFactory.build_required_jira_user(author),
-                    created=isoparse(comment.get('created')) if comment.get('created') else None,
-                    updated=isoparse(comment.get('updated')) if comment.get('updated') else None,
+                    created=parse_jira_datetime(comment.get('created')),
+                    updated=parse_jira_datetime(comment.get('updated')),
                     update_author=WorkItemFactory.build_jira_user(update_author),
                     body=comment.get('body'),
                     rendered_body=comment.get('renderedBody'),

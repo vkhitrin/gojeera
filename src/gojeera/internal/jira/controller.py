@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Itera
 from contextlib import asynccontextmanager
 import dataclasses
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from functools import partial
 import logging
 import mimetypes
@@ -14,7 +14,6 @@ from threading import Lock
 from time import monotonic
 from typing import Any, TypedDict, TypeVar, cast
 
-from dateutil.parser import isoparse
 import httpx
 
 from gojeera.internal.auth.profiles import OAuth2AuthProfile
@@ -73,6 +72,7 @@ from gojeera.internal.store.cache import (
 )
 from gojeera.internal.store.config import CONFIGURATION, ApplicationConfiguration
 from gojeera.utils.data.mappings import get_nested
+from gojeera.utils.jira.dates import parse_jira_datetime
 from gojeera.utils.jira.jql import work_item_flagged_jql
 from gojeera.utils.system.logging_utils import (
     ExceptionLogDetails,
@@ -143,6 +143,13 @@ INITIAL_WORK_ITEM_FIELDS = [
 ]
 
 
+@dataclass(slots=True)
+class _InflightRequest:
+    task: asyncio.Task[APIControllerResponse]
+    cancel_when_unobserved: bool
+    waiters: int = 0
+
+
 class APIController:
     """A controller for the JirAPI to provide some additional functionality and integration of multiple endpoints."""
 
@@ -174,7 +181,7 @@ class APIController:
             client_cache = get_cache()
             client_cache.set_profile(self._cache_profile_key())
         self.cache = client_cache
-        self._inflight_requests: dict[tuple[Any, ...], asyncio.Task[APIControllerResponse]] = {}
+        self._inflight_requests: dict[tuple[Any, ...], _InflightRequest] = {}
         self._background_refresh_tasks: set[asyncio.Task[APIControllerResponse]] = set()
         self._cache_refresh_retry_after: dict[tuple[Any, ...], float] = {}
         self._project_pull_requests_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
@@ -197,24 +204,33 @@ class APIController:
         self,
         key: tuple[Any, ...],
         operation: Callable[[], Coroutine[Any, Any, APIControllerResponse]],
+        *,
+        cancel_when_unobserved: bool = False,
     ) -> APIControllerResponse:
         inflight_requests = getattr(self, '_inflight_requests', None)
         if inflight_requests is None:
             inflight_requests = {}
             self._inflight_requests = inflight_requests
 
-        if existing := inflight_requests.get(key):
-            return await asyncio.shield(existing)
+        request = inflight_requests.get(key)
+        if request is None:
+            request = _InflightRequest(asyncio.create_task(operation()), cancel_when_unobserved)
+            inflight_requests[key] = request
 
-        task = asyncio.create_task(operation())
-        inflight_requests[key] = task
+            def remove_completed(_: asyncio.Task[APIControllerResponse]) -> None:
+                if inflight_requests.get(key) is request:
+                    inflight_requests.pop(key, None)
 
-        def remove_completed(completed_task: asyncio.Task[APIControllerResponse]) -> None:
-            if inflight_requests.get(key) is completed_task:
+            request.task.add_done_callback(remove_completed)
+
+        request.waiters += 1
+        try:
+            return await asyncio.shield(request.task)
+        finally:
+            request.waiters -= 1
+            if request.cancel_when_unobserved and request.waiters == 0 and not request.task.done():
                 inflight_requests.pop(key, None)
-
-        task.add_done_callback(remove_completed)
-        return await asyncio.shield(task)
+                request.task.cancel()
 
     def _schedule_background_refresh(
         self,
@@ -483,8 +499,8 @@ class APIController:
     def _build_work_item_comment(self, comment_data: dict[str, Any]) -> WorkItemComment:
         return WorkItemComment(
             id=str(comment_data.get('id', '')),
-            created=isoparse(comment_data.get('created')) if comment_data.get('created') else None,
-            updated=isoparse(comment_data.get('updated')) if comment_data.get('updated') else None,
+            created=parse_jira_datetime(comment_data.get('created')),
+            updated=parse_jira_datetime(comment_data.get('updated')),
             author=cast(JiraUser, WorkItemFactory.build_jira_user(comment_data.get('author'))),
             update_author=WorkItemFactory.build_jira_user(comment_data.get('updateAuthor')),
             body=comment_data.get('body'),
@@ -496,8 +512,8 @@ class APIController:
         return JiraWorklog(
             id=str(worklog_data.get('id', '')),
             work_item_id=str(worklog_data.get('issueId', '')),
-            started=isoparse(worklog_data.get('started')) if worklog_data.get('started') else None,
-            updated=isoparse(worklog_data.get('updated')) if worklog_data.get('updated') else None,
+            started=parse_jira_datetime(worklog_data.get('started')),
+            updated=parse_jira_datetime(worklog_data.get('updated')),
             time_spent=worklog_data.get('timeSpent'),
             time_spent_seconds=worklog_data.get('timeSpentSeconds'),
             author=WorkItemFactory.build_jira_user(worklog_data.get('author')),
@@ -938,11 +954,7 @@ class APIController:
                 WorkItemHistoryEntry(
                     id=str(history_data.get('id', '')),
                     author=WorkItemFactory.build_jira_user(history_data.get('author')),
-                    created=(
-                        isoparse(history_data.get('created'))
-                        if history_data.get('created')
-                        else None
-                    ),
+                    created=parse_jira_datetime(history_data.get('created')),
                     changes=[
                         WorkItemHistoryChange(
                             field=str(change_data.get('field') or change_data.get('fieldId') or ''),
@@ -955,7 +967,7 @@ class APIController:
             )
         return sorted(
             history,
-            key=lambda item: item.created or datetime.min.replace(tzinfo=timezone.utc),
+            key=lambda item: item.created or datetime.min.replace(tzinfo=UTC),
             reverse=True,
         )
 
@@ -2165,6 +2177,7 @@ class APIController:
                     properties=properties,
                     _coalesced=True,
                 ),
+                cancel_when_unobserved=True,
             )
 
         fields_strings: str | None = ','.join(fields) if fields else None
@@ -3695,9 +3708,7 @@ class APIController:
                 filename=str(response[0].get('filename', '')),
                 size=int(response[0].get('size', 0)),
                 mime_type=str(response[0].get('mimeType', '')),
-                created=isoparse(response[0].get('created'))
-                if response[0].get('created')
-                else None,
+                created=parse_jira_datetime(response[0].get('created')),
                 author=creator,
             )
         return APIControllerResponse(result=attachment)

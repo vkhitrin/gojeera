@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, Mock
@@ -44,9 +44,9 @@ async def test_history_fetches_one_page_at_a_time(monkeypatch) -> None:
             pass
 
     entries = [
-        WorkItemHistoryEntry(id='1', created=datetime(2026, 1, 3, tzinfo=timezone.utc)),
-        WorkItemHistoryEntry(id='2', created=datetime(2026, 1, 2, tzinfo=timezone.utc)),
-        WorkItemHistoryEntry(id='3', created=datetime(2026, 1, 1, tzinfo=timezone.utc)),
+        WorkItemHistoryEntry(id='1', created=datetime(2026, 1, 3, tzinfo=UTC)),
+        WorkItemHistoryEntry(id='2', created=datetime(2026, 1, 2, tzinfo=UTC)),
+        WorkItemHistoryEntry(id='3', created=datetime(2026, 1, 1, tzinfo=UTC)),
     ]
     get_history = AsyncMock(
         side_effect=[

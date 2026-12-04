@@ -152,8 +152,9 @@ async def open_create_team_dropdown(pilot):
     picker = screen.query_one('#customfield_10501', AsyncSelectionWidget)
     assert picker.selection is None
     assert any(label == 'Wyvern Wing' for label, _value in picker._options)
-    picker.scroll_visible(animate=False)
-    picker.focus()
+    picker.scroll_visible(animate=False, immediate=True)
+    picker.focus(scroll_visible=False)
+    await wait_until(lambda: picker.has_focus)
     await pilot.press('enter')
     await wait_until(lambda: picker.expanded, timeout=3.0)
 
@@ -164,6 +165,7 @@ async def select_create_team(pilot):
     screen = pilot.app.screen
     assert isinstance(screen, AddWorkItemScreen)
     picker = screen.query_one('#customfield_10501', AsyncSelectionWidget)
+    await wait_until(lambda: picker.has_focus and not picker.expanded)
     assert ('Wyvern Wing', picker.value) in picker._options
     assert screen._collect_create_payload()['customfield_10501'] == picker.value
 
@@ -177,6 +179,27 @@ async def test_create_team_fixture_scenarios(
     app = JiraApp(settings=mock_configuration, user_info=mock_user_info)
     async with app.run_test(size=(120, 50)) as pilot:
         await scenario(pilot)
+
+
+@pytest.mark.asyncio
+async def test_create_dialog_resizes_after_its_form_content_changes(
+    mock_configuration, mock_jira_api_with_create_work_item, mock_user_info
+):
+    mock_configuration.enable_creating_additional_fields = True
+    app = JiraApp(settings=mock_configuration, user_info=mock_user_info)
+    async with app.run_test(size=(120, 50)) as pilot:
+        await select_create_team(pilot)
+        screen = app.screen
+        assert isinstance(screen, AddWorkItemScreen)
+        await wait_until(lambda: screen.modal_outer.size.height == 42)
+        description = screen.description_field_container
+        original_height = description.styles.height
+
+        description.styles.height = description.size.height + 2
+        await wait_until(lambda: screen.modal_outer.size.height == 44)
+
+        description.styles.height = original_height
+        await wait_until(lambda: screen.modal_outer.size.height == 42)
 
 
 class TestCreateWorkItemTeamField:

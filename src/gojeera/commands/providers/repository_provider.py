@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from gojeera.commands.providers import project_provider
 from gojeera.internal.models.jira import JiraProject
+
+if TYPE_CHECKING:
+    from gojeera.app import JiraApp
 
 REPOSITORIES_PALETTE_ID = 'project-repositories'
 REPOSITORIES_ACTION_LABEL = 'View Repositories'
@@ -24,8 +27,6 @@ class RepositoryCommandProvider(project_provider.ProjectSubPaletteProvider):
 
     def _build_project_callback(self, project: JiraProject):
         async def open_project_repositories() -> None:
-            from gojeera.app import JiraApp
-
             app = cast('JiraApp', self.app)
             app.active_sub_command_palette_id = None
             await app.action_view_project_repositories(project.key)
@@ -33,8 +34,6 @@ class RepositoryCommandProvider(project_provider.ProjectSubPaletteProvider):
         return open_project_repositories
 
     async def _load_projects(self) -> list[JiraProject]:
-        from gojeera.app import JiraApp
-
         app = cast('JiraApp', self.app)
         response = await app.api.search_projects(project_type_key='software')
         if not response.success:

@@ -3,7 +3,7 @@ name = "gojeera"
 version = "0.1.0"
 description = "A TUI for interacting with Atlassian Cloud Jira."
 readme = "README.md"
-requires-python = ">=3.10,<3.15"
+requires-python = ">=3.11"
 
 authors = [
     { name = "Gaston T.", email = "pythondeveloper@outlook.com" },
@@ -21,11 +21,11 @@ classifiers = [
     "Framework :: Sphinx",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
     "Topic :: Terminals",
     "Topic :: Utilities",
@@ -68,7 +68,7 @@ dev = [
     "ruff>=0.16.9",
     "ty>=0.0.84",
     "vulture>=2.16",
-    "deadcode>=2.4.1",
+    "deadcode>=2.7.0",
 ]
 test = [
     "pytest>8.4.1",
@@ -126,7 +126,7 @@ exclude = [
 ]
 line-length = 100
 respect-gitignore = true
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 ignore = [
@@ -324,9 +324,13 @@ ignore_names = [
 ignore-names-if-decorated-with = ["fixture"]
 ignore-names-in-files = ["tests/conftest.py"]
 ignore-names = [
+    # Deadcode cannot resolve these type imports through quoted casts.
+    "APIController",
+    "JiraApp",
     "BINDINGS",
     "COMPONENT_CLASSES",
     "CSS",
+    "CSS_PATH", # Textual reads this attribute when loading screen stylesheets.
     "DEFAULT_CSS",
     "ENVIRONMENT",
     "FIX_VERSIONS",

@@ -379,7 +379,8 @@ async def open_work_item_and_view_team_field(pilot):
     assert not picker.value_has_changed
     picker.scroll_visible(animate=False)
     picker.focus()
-    await pilot.pause()
+    await wait_until(lambda: picker.has_focus)
+    await pilot.wait_for_scheduled_animations()
     return fields, picker
 
 

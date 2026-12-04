@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from enum import Enum
 from typing import Any
 
@@ -326,7 +326,7 @@ def get_custom_fields_values(fields_values: dict, edit_metadata_fields: dict) ->
 
 
 def get_additional_fields_values(
-    fields_values: dict[str, Any], ignored_fields: list[str]
+    fields_values: dict[str, Any], ignored_fields: Container[str]
 ) -> dict[str, Any]:
     additional_fields: dict[str, Any] = {}
     for field_id, field_value in fields_values.items():

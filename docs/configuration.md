@@ -124,9 +124,10 @@ search_on_startup: false
 
 Press **F10** or open **For You** from the command palette to see a personal
 work feed in a modal. Select a row with Enter to open the work item, Ctrl+R
-to refresh, or Escape to close. Selecting an item closes clean overlays and
-returns to the workspace; an editor with unsaved changes blocks navigation
-until you finish or close it. Startup behavior is unchanged.
+to refresh, or Escape to close. Mentions loads when you first open its tab.
+After that, Ctrl+R also refreshes Mentions. Selecting an item closes clean
+overlays and returns to the workspace; an editor with unsaved changes blocks
+navigation until you finish or close it. Startup behavior is unchanged.
 
 ```yaml
 for_you:
@@ -162,8 +163,10 @@ deduplicated. Only those candidates' comments are fetched to verify exact ADF
 account-ID mentions and comment timestamps; text matches alone never count.
 Descriptions are not scanned. Older comments beyond the cap, items beyond the
 scan limit, restricted comments, unindexed mentions, and search-index delays
-can cause missed mentions. Failed queries and unavailable comments produce
-section-specific notifications. Result and scan limits do not trigger warnings;
+can cause missed mentions. The mention search and comment scans share a 55-second
+deadline. If comment scans time out, the tab displays results from completed
+scans. Failed queries, timeouts, and unavailable comments produce section-specific
+notifications. Result and scan limits do not trigger warnings;
 successful empty results also remain quiet.
 Tables have no captions or tab tooltips. An item may
 appear in multiple tabs but only once per tab. Nothing is marked read, and there is no background polling or persistent

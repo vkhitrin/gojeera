@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from gojeera.commands.providers.recent_items_provider import (
     RecentItem,
@@ -8,6 +8,9 @@ from gojeera.commands.providers.recent_items_provider import (
     format_relative_timestamp,
     get_recent_cache_items,
 )
+
+if TYPE_CHECKING:
+    from gojeera.app import JiraApp
 
 RECENTLY_VIEWED_WORK_ITEMS_PALETTE_ID = 'recently-viewed-work-items'
 RECENTLY_VIEWED_WORK_ITEMS_ACTION_LABEL = 'Recently Viewed Work Items'
@@ -26,8 +29,6 @@ class RecentlyViewedWorkItemsProvider(RecentItemsProvider):
         work_item_key = _item_key_value
 
         async def open_work_item() -> None:
-            from gojeera.app import JiraApp
-
             app = cast('JiraApp', self.app)
             app.active_sub_command_palette_id = None
             app.run_worker(app.load_work_item(work_item_key), exclusive=True, group='work-item')

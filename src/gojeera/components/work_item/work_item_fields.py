@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 import json
 import logging
@@ -1555,7 +1555,7 @@ class WorkItemFields(Container, can_focus=False):
                     work_item_key=self.work_item.key,
                     mode='new',
                     current_remaining_estimate=current_remaining_estimate,
-                    started=datetime.now(tz=timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M'),
+                    started=datetime.now(tz=UTC).astimezone().strftime('%Y-%m-%d %H:%M'),
                 ),
                 self._request_adding_worklog,
             )

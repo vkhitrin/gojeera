@@ -1,9 +1,9 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import re
+from threading import local
 from typing import Literal, cast, overload
 from urllib.parse import quote, urljoin, urlparse
 
-from atlas_doc_parser.api import parse_node
 from markdown_it import MarkdownIt
 from mdit_py_plugins.tasklists import tasklists_plugin
 
@@ -16,6 +16,8 @@ GOJEERA_STATUS_MARKER_PREFIX = '__GOJEERA_STATUS_START_'
 GOJEERA_STATUS_MARKER_SUFFIX = '__GOJEERA_STATUS_END__'
 GOJEERA_DECISION_MARKER_PREFIX = '__GOJEERA_DECISION_START_'
 GOJEERA_DECISION_MARKER_SUFFIX = '__GOJEERA_DECISION_END__'
+
+_ADF_PARSERS = local()
 
 
 def _text_node_with_marks(source_node: dict, text: str) -> dict[str, object]:
@@ -619,6 +621,8 @@ def _normalize_single_cell_tables(markdown: str) -> str:
     Returns:
         Markdown with single-row/single-cell table rows normalized
     """
+    if '<br>' not in markdown:
+        return markdown
 
     row_pattern = re.compile(r'^(?P<indent>\s*)\|\s*(?P<cell>(?:\\\||[^|\n])*)\s*<br>\s*\|\s*$')
     separator_pattern = re.compile(r'^\s*\|\s*-+\s*\|\s*$')
@@ -630,7 +634,7 @@ def _normalize_single_cell_tables(markdown: str) -> str:
 
     while i < len(lines):
         line = lines[i]
-        match = row_pattern.match(line)
+        match = row_pattern.match(line) if '<br>' in line else None
 
         if not match:
             normalized_lines.append(line)
@@ -916,6 +920,8 @@ def convert_adf_to_markdown(
         Markdown string representation with visual checkboxes for task lists
         and invisible mention markers that will be converted to links during rendering
     """
+
+    from atlas_doc_parser.api import parse_node
 
     fixed_value = replace_media_with_text(
         value,
@@ -1394,9 +1400,11 @@ def text_to_adf(text: str, track_warnings: bool = False) -> dict | tuple[dict, l
         result = build_empty_adf_document()
         return (result, []) if track_warnings else result
 
-    md = MarkdownIt('gfm-like')
-    md.use(tasklists_plugin)
-    tokens = md.parse(text)
+    parser: MarkdownIt | None = getattr(_ADF_PARSERS, 'markdown', None)
+    if parser is None:
+        parser = MarkdownIt('gfm-like').use(tasklists_plugin)
+        _ADF_PARSERS.markdown = parser
+    tokens = parser.parse(text)
 
     malformed_warnings = []
     if track_warnings:
@@ -1767,7 +1775,7 @@ def _convert_inline_tokens(
                     timestamp_ms = str(
                         int(
                             datetime.strptime(date_match.group(1), '%Y-%m-%d')
-                            .replace(tzinfo=timezone.utc)
+                            .replace(tzinfo=UTC)
                             .timestamp()
                             * 1000
                         )

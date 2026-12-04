@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -183,7 +183,7 @@ class TestWorkItemDescription:
             filename='report.pdf',
             mime_type='application/pdf',
             size=426744,
-            created=datetime(2026, 4, 5, 17, 32, tzinfo=timezone.utc),
+            created=datetime(2026, 4, 5, 17, 32, tzinfo=UTC),
             author=JiraUser(
                 account_id='user-1',
                 active=True,

@@ -28,7 +28,7 @@ type-check: ##Typecheck
 .PHONY: deadcode
 deadcode: ##Detect deadcode
 	@uv run vulture
-	@uvx deadcode src tests scripts
+	@uv run --locked deadcode src tests scripts
 
 .PHONY: compile
 compile: ##Compiles code to check valid syntax

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from gojeera.internal.auth.oauth2 import OAuth2TokenResponse
 from gojeera.internal.auth.profiles import BasicAuthProfile, OAuth2AuthProfile
@@ -27,7 +27,7 @@ def _oauth2_profile_with_expiry(expiration_delta: timedelta) -> OAuth2AuthProfil
     return _oauth2_profile().model_copy(
         update={
             'oauth2_access_token_expiration_timestamp': int(
-                (datetime.now(timezone.utc) + expiration_delta).timestamp()
+                (datetime.now(UTC) + expiration_delta).timestamp()
             )
         }
     )
@@ -170,7 +170,7 @@ def test_refresh_oauth2_access_token_skips_store_when_credentials_are_complete(m
 def test_get_oauth2_access_token_reads_runtime_cache(monkeypatch):
     auth_service = AuthService()
     profile = _oauth2_profile()
-    future_timestamp = int((datetime.now(timezone.utc) + timedelta(minutes=30)).timestamp())
+    future_timestamp = int((datetime.now(UTC) + timedelta(minutes=30)).timestamp())
 
     auth_service._cache_oauth2_access_token(
         profile,
@@ -186,7 +186,7 @@ def test_get_oauth2_access_token_reads_runtime_cache(monkeypatch):
 def test_get_oauth2_access_token_ignores_expired_runtime_cache(monkeypatch):
     auth_service = AuthService()
     profile = _oauth2_profile()
-    expired_timestamp = int((datetime.now(timezone.utc) - timedelta(minutes=1)).timestamp())
+    expired_timestamp = int((datetime.now(UTC) - timedelta(minutes=1)).timestamp())
 
     auth_service._cache_oauth2_access_token(
         profile,

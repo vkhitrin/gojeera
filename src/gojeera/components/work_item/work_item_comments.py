@@ -1,5 +1,6 @@
 import asyncio
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC
 import logging
 from typing import TYPE_CHECKING, Any, cast
 import webbrowser
@@ -39,6 +40,24 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 COMMENT_RENDER_BATCH_SIZE = 20
+
+
+@dataclass(frozen=True, slots=True)
+class _CommentRenderContext:
+    work_item_key: str | None
+    is_service_desk: bool
+    base_url: str | None
+    media_attachments: dict[str, tuple[str, str | None]]
+    ordered_attachments: list[tuple[str, str | None]]
+
+
+def _comment_sort_time(comment: WorkItemComment) -> float:
+    timestamp = comment.updated or comment.created
+    if timestamp is None:
+        return float('-inf')
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=UTC)
+    return timestamp.timestamp()
 
 
 def _apply_comment_result_to_collection(
@@ -214,6 +233,7 @@ class CommentContainer(Vertical, can_focus=False):
         self._comment_id: str | None = kwargs.pop('comment_id', None)
         self._comment_body: str = kwargs.pop('comment_body', '')
         self._comment_author_id: str | None = kwargs.pop('comment_author_id', None)
+        self._rendered_comment: WorkItemComment | None = kwargs.pop('rendered_comment', None)
         super().__init__(*args, **kwargs)
 
     async def on_click(self, event) -> None:
@@ -541,7 +561,8 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
             on_loaded=self._handle_permission_loaded,
         )
         self._permission_worker: Worker | None = None
-        self._last_comment_fingerprint: set[tuple[str, datetime | None]] | None = None
+        self._comment_render_context: _CommentRenderContext | None = None
+        self._comment_render_lock = asyncio.Lock()
         self._comment_indices: dict[str, int] = {}
         self._comment_containers: list[CommentContainer] = []
         self._pending_focus_comment_id: str | None = None
@@ -763,15 +784,15 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
         await self.comments_scroll_view.remove_children()
         self._comment_containers = []
         self._comment_indices = {}
+        self._comment_render_context = None
 
     def _build_comment_container(
         self,
         comment: WorkItemComment,
         content: str,
         *,
-        base_url: str | None,
+        context: _CommentRenderContext,
         attachments_widget: Any,
-        media_attachment_details: dict[str, tuple[str, str | None]],
     ) -> CommentContainer:
         inner_container = Vertical(classes='comment-item-inner')
         header_row = Horizontal(classes='comment-header-row')
@@ -787,7 +808,7 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
             subtitle_parts.append(f'(edited {comment.updated_on()})')
 
         subtitle_text = Text(' '.join(subtitle_parts), style='dim')
-        if self.work_item_is_service_desk and comment.jsd_public is False:
+        if context.is_service_desk and comment.jsd_public is False:
             subtitle_text.append(' Private', style='red')
         inner_container.compose_add_child(Static(subtitle_text, classes='comment-metadata'))
 
@@ -795,7 +816,7 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
             markdown_widget = GojeeraMarkdown(
                 content,
                 classes='comment-body',
-                jira_base_url=base_url,
+                jira_base_url=context.base_url,
             )
             markdown_widget.can_focus = False
             inner_container.compose_add_child(markdown_widget)
@@ -811,13 +832,13 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
             logger.error(
                 'Unable to display comment body; rendering fallback message',
                 extra={
-                    'work_item_key': self.work_item_key,
+                    'work_item_key': context.work_item_key,
                     'comment_id': comment.id,
                     'reason': render_reason,
                     'body_type': type(comment.body).__name__,
                     'has_rendered_body': bool(comment.rendered_body),
                     'attachment_count': len(getattr(attachments_widget, 'attachments', None) or []),
-                    'media_attachment_details_count': len(media_attachment_details),
+                    'media_attachment_details_count': len(context.media_attachments),
                     **body_details,
                 },
             )
@@ -832,10 +853,11 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
             )
 
         comment_container = CommentContainer(
-            work_item_key=self.work_item_key,
+            work_item_key=context.work_item_key,
             comment_id=comment.id,
             comment_body=content,
             comment_author_id=comment.author.account_id if comment.author else None,
+            rendered_comment=comment,
             id=f'comment-{comment.id}',
         )
         comment_container.compose_add_child(inner_container)
@@ -845,6 +867,13 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
         """Watch for changes to comments."""
         self._comment_render_generation += 1
         render_generation = self._comment_render_generation
+        async with self._comment_render_lock:
+            if render_generation == self._comment_render_generation:
+                await self._render_comments(items, render_generation)
+
+    async def _render_comments(
+        self, items: list[WorkItemComment] | None, render_generation: int
+    ) -> None:
         if not self.is_attached:
             return
 
@@ -861,35 +890,9 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
                 await self._clear_rendered_comments()
                 self.hide_loading()
                 self.displayed_count = 0
-                self._last_comment_fingerprint = None
             return
 
-        current_comment_fingerprint = {
-            (comment.id, comment.updated or comment.created) for comment in items
-        }
-
-        if (
-            self._last_comment_fingerprint is not None
-            and self._last_comment_fingerprint == current_comment_fingerprint
-        ):
-            return
-
-        sorted_items = sorted(items, key=lambda comment: comment.updated or 0, reverse=True)
-        append_start = 0
-        existing_count = len(self._comment_containers)
-        if (
-            existing_count
-            and len(sorted_items) > existing_count
-            and [comment.id for comment in sorted_items[:existing_count]]
-            == [container._comment_id for container in self._comment_containers]
-            and {
-                (comment.id, comment.updated or comment.created)
-                for comment in sorted_items[:existing_count]
-            }.issubset(self._last_comment_fingerprint or set())
-        ):
-            append_start = existing_count
-
-        render_items = sorted_items[append_start:]
+        sorted_items = sorted(items, key=_comment_sort_time, reverse=True)
         attachments_widget = getattr(self.app, 'work_item_attachments_widget', None)
         if attachments_widget is None:
             screen = getattr(self.app, 'screen', None)
@@ -903,19 +906,53 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
             'base_url',
             None,
         )
-        contents = await asyncio.to_thread(
-            _convert_comment_bodies,
-            render_items,
+        context = _CommentRenderContext(
+            self.work_item_key,
+            self.work_item_is_service_desk,
             base_url,
             media_attachment_details,
             ordered_attachment_details,
         )
+        current_comments = {comment.id: comment for comment in sorted_items}
+        containers_by_id: dict[str, CommentContainer] = {}
+        if context == self._comment_render_context:
+            for container in self._comment_containers:
+                comment = container._rendered_comment
+                if comment is not None and comment == current_comments.get(comment.id):
+                    containers_by_id[comment.id] = container
+        if (
+            self.displayed_count == len(sorted_items)
+            and [containers_by_id.get(comment.id) for comment in sorted_items]
+            == self._comment_containers
+        ):
+            self.hide_loading()
+            return
+
+        render_items = [comment for comment in sorted_items if comment.id not in containers_by_id]
+        contents = []
+        if render_items:
+            contents = await asyncio.to_thread(
+                _convert_comment_bodies,
+                render_items,
+                context.base_url,
+                context.media_attachments,
+                context.ordered_attachments,
+            )
         if render_generation != self._comment_render_generation or not scroll_view.is_attached:
             return
 
-        if append_start == 0:
+        kept_widgets = set(containers_by_id.values())
+        removed_widgets = [
+            container for container in self._comment_containers if container not in kept_widgets
+        ]
+        if removed_widgets:
             with self.app.batch_update():
-                await self._clear_rendered_comments()
+                await scroll_view.remove_children(removed_widgets)
+            self._comment_containers = [
+                container for container in self._comment_containers if container in kept_widgets
+            ]
+            self._reindex_comments()
+        self._comment_render_context = context
 
         for chunk_start in range(0, len(render_items), COMMENT_RENDER_BATCH_SIZE):
             if render_generation != self._comment_render_generation or not scroll_view.is_attached:
@@ -925,9 +962,8 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
                 self._build_comment_container(
                     render_items[index],
                     contents[index],
-                    base_url=base_url,
+                    context=context,
                     attachments_widget=attachments_widget,
-                    media_attachment_details=media_attachment_details,
                 )
                 for index in range(chunk_start, chunk_end)
             ]
@@ -937,14 +973,25 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
             except MountError:
                 return
             self._comment_containers.extend(chunk)
-            for index in range(chunk_start, chunk_end):
-                self._comment_indices[render_items[index].id] = append_start + index
+            for comment, container in zip(render_items[chunk_start:chunk_end], chunk, strict=True):
+                containers_by_id[comment.id] = container
+                self._comment_indices[comment.id] = len(self._comment_indices)
             if chunk_start == 0:
                 self.hide_loading()
             if chunk_end < len(render_items):
                 await asyncio.sleep(0)
 
-        self._last_comment_fingerprint = current_comment_fingerprint
+        if render_generation != self._comment_render_generation or not scroll_view.is_attached:
+            return
+
+        ordered_containers = [containers_by_id[comment.id] for comment in sorted_items]
+        if ordered_containers != self._comment_containers:
+            with self.app.batch_update():
+                for index, container in enumerate(ordered_containers):
+                    if scroll_view.children[index] is not container:
+                        scroll_view.move_child(container, before=index)
+                self._comment_containers = ordered_containers
+                self._reindex_comments()
         self.hide_loading()
 
         self._restore_comment_selection(scroll_view)
@@ -953,3 +1000,10 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
         self._apply_pending_comment_focus()
         if not self.pagination_complete:
             self.call_after_refresh(scroll_view._request_more_if_near_end)
+
+    def _reindex_comments(self) -> None:
+        self._comment_indices = {
+            container._comment_id: index
+            for index, container in enumerate(self._comment_containers)
+            if container._comment_id is not None
+        }

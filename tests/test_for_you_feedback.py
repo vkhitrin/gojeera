@@ -17,6 +17,7 @@ from .test_helpers import wait_until
         (ForYouResult(error='Forbidden'), 'error', 'Forbidden'),
         (ForYouResult(error='Current user is not loaded.'), 'error', 'Current user is not loaded'),
         (ForYouResult(limited=True), None, None),
+        (ForYouResult(timed_out=True), 'warning', 'Mention scan timed out. Refresh to retry.'),
         (ForYouResult(failed_comment_items=1), 'warning', 'Comments unavailable for 1'),
         (
             ForYouResult(limited=True, failed_comment_items=1),
@@ -32,11 +33,12 @@ async def test_section_feedback_reports_failures_but_not_scan_limits(
         return result if section == 'mentions' else ForYouResult()
 
     monkeypatch.setattr(ForYouService, 'load', load)
-    async with for_you_app.run_test(size=(120, 40)):
+    async with for_you_app.run_test(size=(120, 40)) as pilot:
         notify = Mock()
         monkeypatch.setattr(for_you_app, 'notify', notify)
         await for_you_app.action_show_for_you()
         screen = for_you_app.screen
+        await pilot.press(']', ']')
         await wait_until(lambda: all(not pane.loading for pane in screen.query(TabPane)))
         if severity is None:
             notify.assert_not_called()
@@ -54,7 +56,7 @@ async def test_section_feedback_reports_failures_but_not_scan_limits(
 @pytest.mark.asyncio
 async def test_comment_scan_cap_does_not_notify(for_you_app, monkeypatch):
     for_you_app.config.for_you.comments_per_item = 1
-    async with for_you_app.run_test(size=(120, 40)):
+    async with for_you_app.run_test(size=(120, 40)) as pilot:
         service = ForYouService(for_you_app.api, for_you_app.config.for_you)
         result = await service.load('mentions', for_you_app.atlassian_context.user_info.account_id)
         assert 'Comment scan incomplete' in result.note
@@ -62,6 +64,7 @@ async def test_comment_scan_cap_does_not_notify(for_you_app, monkeypatch):
         notify = Mock()
         monkeypatch.setattr(for_you_app, 'notify', notify)
         await for_you_app.action_show_for_you()
+        await pilot.press(']', ']')
         await wait_until(
             lambda: all(not pane.loading for pane in for_you_app.screen.query(TabPane))
         )

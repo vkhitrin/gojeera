@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import logging
 import re
 
@@ -250,7 +250,7 @@ class LogWorkScreen(ExtendedModalScreen[dict]):
             self.save_button.disabled = True
         else:
             try:
-                datetime.strptime(event.value, '%Y-%m-%d %H:%M').replace(tzinfo=timezone.utc)
+                datetime.strptime(event.value, '%Y-%m-%d %H:%M').replace(tzinfo=UTC)
 
                 self._toggle_widgets(
                     time_spent_value=self.time_spent_input.value,

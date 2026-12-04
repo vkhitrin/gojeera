@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO
 import logging
 import sys
@@ -7,6 +8,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 
 import httpx
+import pytest
 
 from gojeera.internal.jira.api import JiraAPI
 import gojeera.internal.jira.controller as controller_module
@@ -397,7 +399,8 @@ async def test_controller_coalesces_matching_inflight_requests():
     assert controller._inflight_requests == {}
 
 
-async def test_get_work_item_coalesces_matching_inflight_requests():
+@pytest.mark.parametrize('cancel_first', [False, True])
+async def test_get_work_item_coalesces_matching_inflight_requests(cancel_first):
     started = asyncio.Event()
     release_request = asyncio.Event()
     request_count = 0
@@ -424,17 +427,56 @@ async def test_get_work_item_coalesces_matching_inflight_requests():
         controller.get_work_item('ENG-1', fields=['summary', 'status', 'issuetype'])
     )
     await asyncio.sleep(0)
+    if cancel_first:
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
     release_request.set()
 
-    first_result, second_result = await asyncio.gather(first, second)
+    second_result = await second
 
     assert request_count == 1
-    assert first_result is second_result
+    assert second_result.success
+    if not cancel_first:
+        assert await first is second_result
     assert controller.get_cached_work_item_tooltip('ENG-1') == (
         'Task',
         'Shared work item',
         'Open',
     )
+
+
+async def test_get_work_item_cancels_an_abandoned_read_and_allows_an_immediate_retry():
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    request_count = 0
+
+    async def get_work_item(**_kwargs):
+        nonlocal request_count
+        request_count += 1
+        if request_count == 1:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        return _work_item_response('Fresh work item')
+
+    controller = APIController.__new__(APIController)
+    controller.client = cast(Any, SimpleNamespace(get_work_item=get_work_item))
+    controller.logger = logging.getLogger('gojeera.test')
+    abandoned = asyncio.create_task(controller.get_work_item('ENG-1'))
+    await asyncio.wait_for(started.wait(), timeout=1)
+
+    abandoned.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await abandoned
+    result = await asyncio.wait_for(controller.get_work_item('ENG-1'), timeout=1)
+
+    assert result.success
+    assert cancelled.is_set()
+    assert request_count == 2
+    assert controller._inflight_requests == {}
 
 
 def test_work_item_tooltip_cache_is_bounded_and_expires(monkeypatch):
@@ -1096,6 +1138,26 @@ def test_build_work_item_reads_watch_summary():
 
     assert work_item.watch_count == 3
     assert work_item.is_watching is True
+
+
+def test_build_work_item_parses_jira_and_legacy_timestamp_formats():
+    work_item = WorkItemFactory.create_work_item(
+        {
+            'id': '1',
+            'key': 'ENG-1',
+            'fields': {
+                'created': '2026-04-05T17:32:00.000Z',
+                'updated': '2026-04-05T13:32:00.123-0400',
+                'resolutiondate': '2026-04-05T24:00:00+0000',
+            },
+        }
+    )
+
+    assert work_item.created == datetime(2026, 4, 5, 17, 32, tzinfo=UTC)
+    assert work_item.updated == datetime(
+        2026, 4, 5, 13, 32, 0, 123000, tzinfo=timezone(timedelta(hours=-4))
+    )
+    assert work_item.resolution_date == datetime(2026, 4, 6, tzinfo=UTC)
 
 
 def test_build_comments_reads_jsd_public():

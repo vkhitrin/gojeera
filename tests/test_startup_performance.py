@@ -110,6 +110,10 @@ def test_app_import_defers_attachment_mime_detection() -> None:
     _assert_app_import_defers(DEFERRED_ATTACHMENT_MODULES)
 
 
+def test_app_import_defers_the_legacy_timestamp_parser() -> None:
+    _assert_app_import_defers(('dateutil.parser',))
+
+
 def test_search_bar_preseeds_initial_mode_class() -> None:
     search_bar = UnifiedSearchBar(
         api=cast('APIController', object()),

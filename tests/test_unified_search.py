@@ -634,38 +634,43 @@ class TestUnifiedSearch:
         search_results_app,
     ):
         app = search_results_app
-        validation = AsyncMock()
+        validation = AsyncMock(return_value=APIControllerResponse())
         monkeypatch.setattr(app.api, 'validate_jql_query', validation)
         search = AsyncMock(
-            return_value=SimpleNamespace(
-                response=JiraWorkItemSearchResponse(work_items=[], is_last=True),
-                total=0,
+            return_value=APIControllerResponse(
+                result=JiraWorkItemSearchResponse(work_items=[], is_last=True)
             )
         )
-        monkeypatch.setattr(app, '_search_work_items', search)
+        monkeypatch.setattr(app.api, 'search_work_items', search)
+        count = AsyncMock(return_value=APIControllerResponse(result=77))
+        monkeypatch.setattr(app.api, 'count_work_items', count)
 
         async with app.run_test() as pilot:
             await wait_for_mount(pilot)
-            app._active_search_data = {'mode': 'jql', 'jql': 'project = ENG'}
-            app.search_results_list.total_pages = 4
-            app.search_results_container.pagination = {
-                'total': 77,
-                'current_page_number': 1,
-            }
-
-            await app.search_work_items(page=2, use_active_search=True)
-
+            await app.search_work_items(page=1, search_data={'mode': 'jql', 'jql': 'project = ENG'})
+            await wait_until(
+                lambda: (app.search_results_container.pagination or {}).get('total') == 77
+            )
             total_pages = app.search_results_list.total_pages
-            pagination = app.search_results_container.pagination
 
-        validation.assert_not_awaited()
-        assert search.await_args is not None
-        assert search.await_args.kwargs['calculate_total'] is False
-        assert total_pages == 4
-        assert pagination == {
-            'total': 77,
-            'current_page_number': 2,
-        }
+            await app.search_work_items(page=2, next_page_token='next-page', use_active_search=True)
+            assert app.search_results_container.pagination == {
+                'total': 77,
+                'current_page_number': 2,
+            }
+            assert app.search_results_list.total_pages == total_pages
+            validation.assert_awaited_once_with('project = ENG')
+            count.assert_awaited_once()
+            first, second = search.await_args_list
+            assert second.kwargs['next_page_token'] == 'next-page'
+            assert second.kwargs['prepared_search_kwargs'] is first.kwargs['prepared_search_kwargs']
+
+            await app.search_work_items(page=1, use_active_search=True, recalculate_total=True)
+            assert validation.await_count == 2
+            assert (
+                search.await_args_list[-1].kwargs['prepared_search_kwargs']
+                is not first.kwargs['prepared_search_kwargs']
+            )
 
     @pytest.mark.asyncio
     async def test_active_search_page_retains_current_results_while_loading_and_on_failure(

@@ -3,9 +3,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from textual.widgets import TabPane
 
-from gojeera.components.screens.for_you_screen import ForYouScreen
 from gojeera.internal.jira.for_you import ForYouResult, ForYouService
 
+from .for_you_test_helpers import open_for_you_with_notification_spy
 from .test_helpers import wait_until
 
 
@@ -34,10 +34,7 @@ async def test_section_feedback_reports_failures_but_not_scan_limits(
 
     monkeypatch.setattr(ForYouService, 'load', load)
     async with for_you_app.run_test(size=(120, 40)) as pilot:
-        notify = Mock()
-        monkeypatch.setattr(for_you_app, 'notify', notify)
-        await for_you_app.action_show_for_you()
-        screen = for_you_app.screen
+        screen, notify = await open_for_you_with_notification_spy(for_you_app, monkeypatch)
         await pilot.press(']', ']')
         await wait_until(lambda: all(not pane.loading for pane in screen.query(TabPane)))
         if severity is None:
@@ -50,7 +47,6 @@ async def test_section_feedback_reports_failures_but_not_scan_limits(
             assert message in notification
             assert 'limit' not in notification
             assert 'scan incomplete' not in notification
-        assert isinstance(screen, ForYouScreen)
 
 
 @pytest.mark.asyncio

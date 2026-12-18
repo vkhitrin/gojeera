@@ -2,23 +2,14 @@ from typing import Any
 
 from textual.widgets import Select
 
-from gojeera.utils.data.fields import (
-    BaseField,
-    BaseUpdateField,
-    configure_select_field_for_mode,
-    normalized_selection_value,
-    optional_selection_value_has_changed,
-    require_create_mode,
-    require_update_mode,
-    selection_update_payload,
-)
+from gojeera.utils.data import fields
 from gojeera.utils.data.fields import (
     FieldMode as SelectionFieldMode,
 )
 from gojeera.widgets.selection.vim_select import VimSelect
 
 
-class SelectionWidget(VimSelect, BaseField, BaseUpdateField):
+class SelectionWidget(VimSelect, fields.BaseField, fields.BaseUpdateField):
     """
     Selection widget.
     """
@@ -59,7 +50,7 @@ class SelectionWidget(VimSelect, BaseField, BaseUpdateField):
             type_to_search=True,
         )
 
-        configure_select_field_for_mode(
+        fields.configure_select_field_for_mode(
             self,
             mode=mode,
             field_id=field_id,
@@ -70,23 +61,23 @@ class SelectionWidget(VimSelect, BaseField, BaseUpdateField):
         )
 
     def get_value_for_update(self) -> dict | str | None:
-        require_update_mode(self.mode, 'get_value_for_update()')
+        fields.require_update_mode(self.mode, 'get_value_for_update()')
         if self.value_key is None:
-            return normalized_selection_value(self.value)
-        return selection_update_payload(self.selection, self.value_key)
+            return fields.normalized_selection_value(self.value)
+        return fields.selection_update_payload(self.selection, self.value_key)
 
     def get_value_for_create(self) -> dict | str | None:
-        require_create_mode(self.mode, 'get_value_for_create()')
+        fields.require_create_mode(self.mode, 'get_value_for_create()')
         if self.value_key is None:
-            return normalized_selection_value(self.value)
+            return fields.normalized_selection_value(self.value)
         if self.value and self.value != Select.NULL:
             return {self.value_key: self.value}
         return None
 
     @property
     def value_has_changed(self) -> bool:
-        require_update_mode(self.mode, 'value_has_changed')
-        return optional_selection_value_has_changed(
+        fields.require_update_mode(self.mode, 'value_has_changed')
+        return fields.optional_selection_value_has_changed(
             original_value=self.original_value,
             current_value=self.selection,
         )

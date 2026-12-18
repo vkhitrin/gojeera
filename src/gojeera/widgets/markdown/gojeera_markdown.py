@@ -15,8 +15,9 @@ from rich.segment import Segment
 from rich.style import Style as RichStyle
 from rich.text import Text
 from textual import events
-from textual.app import App
+from textual.app import App, ComposeResult
 from textual.await_complete import AwaitComplete
+from textual.binding import Binding
 from textual.content import Content, Span
 from textual.strip import Strip
 from textual.style import Style
@@ -26,11 +27,14 @@ from textual.widgets._markdown import (
     MarkdownBlockQuote,
     MarkdownFence,
     MarkdownParagraph,
+    MarkdownTable,
+    MarkdownTableContent,
 )
 
 from gojeera.utils.jira.urls import WORK_ITEM_BROWSE_TOOLTIP, extract_work_item_key
 from gojeera.utils.markdown.mdit_adf_decision import decision_plugin
 from gojeera.utils.markdown.mdit_adf_panels import panels_plugin
+from gojeera.utils.markdown.mdit_adf_tables import tables_plugin
 from gojeera.utils.system.text_sanitization import strip_terminal_control_sequences
 
 logger = logging.getLogger('gojeera')
@@ -969,6 +973,100 @@ class GojeeraMarkdownFence(MarkdownFence):
         return super().highlight(code, normalized_language, ansi=ansi, dark=dark)
 
 
+class JiraTableContent(MarkdownTableContent):
+    """Use Jira header placement and merges without changing the grid width."""
+
+    def __init__(self, headers: list[Content], rows: list[list[Content]], cells: list[dict]):
+        super().__init__(headers, rows)
+        # Keep room for at least four content columns, padding and a divider.
+        self.set_styles(f'min-width: {len(headers) * 7 + 1};')
+        self.cell_metadata = cells
+        self._has_merges = any('span' in cell for cell in cells)
+        self._measured_width = 0
+        if self._has_merges:
+            # Auto tracks ignore spanning cells and can resolve to zero size.
+            self.set_styles(
+                f'grid-size: {len(headers)} {len(rows) + 1}; grid-columns: 1fr; grid-rows: 1;'
+            )
+
+    def on_resize(self, event: events.Resize) -> None:
+        """Fit the grid to wrapped text, including cells that cross several rows."""
+        if not self._has_merges or not self.children or event.size.width == self._measured_width:
+            return
+        self._measured_width = event.size.width
+        heights = [1] * (len(self.rows) + 1)
+        spans = []
+        widgets = iter(self.children)
+        for index, meta in enumerate(self.cell_metadata):
+            if meta.get('covered'):
+                continue
+            widget = next(widgets)
+            row = index // len(self.headers)
+            span = meta.get('span', (1, 1))[1]
+            width = max(1, widget.region.width - widget.styles.gutter.width)
+            height = (
+                widget.get_content_height(self.size, self.app.size, width)
+                + widget.styles.gutter.height
+            )
+            if span == 1:
+                heights[row] = max(heights[row], height)
+            else:
+                spans.append((row, span, height))
+
+        for row, span, height in spans:
+            available = (
+                sum(heights[row : row + span]) + (span - 1) * self.styles.grid_gutter_horizontal
+            )
+            heights[row + span - 1] += max(0, height - available)
+        self.set_styles(f'grid-rows: {" ".join(map(str, heights))};')
+
+    def compose(self) -> ComposeResult:
+        for widget, meta in zip(super().compose(), self.cell_metadata, strict=True):
+            if meta.get('covered'):
+                continue
+            if 'adf_cell_type' in meta:
+                header = meta['adf_cell_type'] == 'tableHeader'
+                widget.set_class(header, 'header')
+                widget.set_class(not header, 'cell')
+            if 'span' in meta:
+                width, height = meta['span']
+                widget.set_styles(f'column-span: {width}; row-span: {height};')
+            yield widget
+
+
+class JiraMarkdownTable(MarkdownTable):
+    BINDINGS = [
+        Binding('left', 'scroll_left', 'Scroll left', show=False),
+        Binding('right', 'scroll_right', 'Scroll right', show=False),
+        Binding('home', 'first_column', 'First column', show=False),
+        Binding('end', 'last_column', 'Last column', show=False),
+    ]
+
+    def on_resize(self) -> None:
+        self.can_focus = self.max_scroll_x > 0
+
+    def action_first_column(self) -> None:
+        self.scroll_to(x=0, animate=False)
+
+    def action_last_column(self) -> None:
+        self.scroll_to(x=self.max_scroll_x, animate=False)
+
+    DEFAULT_CSS = """
+    JiraMarkdownTable {
+        overflow-x: auto;
+        overflow-y: hidden;
+    }
+    """
+
+    def compose(self) -> ComposeResult:
+        self._headers, self._rows = self._get_headers_and_rows()
+        cells = self._token.meta.get('cells')
+        if cells is None:
+            yield MarkdownTableContent(self._headers, self._rows)
+        else:
+            yield JiraTableContent(self._headers, self._rows, cells)
+
+
 class GojeeraMarkdown(Markdown):
     """
     Custom Markdown widget that extends GitHub Flavored Markdown
@@ -1073,6 +1171,7 @@ class GojeeraMarkdown(Markdown):
 
     BLOCKS = {
         **Markdown.BLOCKS,
+        'table_open': JiraMarkdownTable,
         'paragraph_open': ExtendedMarkdownParagraph,
         'blockquote_open': GojeeraBlockQuote,
         'fence': GojeeraMarkdownFence,
@@ -1086,6 +1185,7 @@ class GojeeraMarkdown(Markdown):
         """Create a markdown-it parser with panels and decision plugins enabled."""
         if cls._cached_parser is None:
             parser = MarkdownIt('gfm-like')
+            parser.use(tables_plugin)
             parser.use(panels_plugin)
             parser.use(decision_plugin)
             cls._cached_parser = parser

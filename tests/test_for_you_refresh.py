@@ -1,6 +1,5 @@
 import asyncio
 from collections import Counter
-from unittest.mock import Mock
 
 import pytest
 from textual.widgets import TabPane
@@ -10,7 +9,7 @@ from gojeera.internal.models.jira import WorkItemStatus
 from gojeera.internal.models.work_items import JiraWorkItem
 from gojeera.widgets.layout.extended_table import ExtendedTable
 
-from .for_you_test_helpers import FOR_YOU_SECTIONS
+from .for_you_test_helpers import FOR_YOU_SECTIONS, open_for_you_with_notification_spy
 from .test_helpers import wait_until
 
 
@@ -42,10 +41,7 @@ async def test_refresh_cancels_inflight_sections_without_stale_rows_or_notificat
 
     monkeypatch.setattr(ForYouService, 'load', load)
     async with for_you_app.run_test(size=(120, 40)) as pilot:
-        notify = Mock()
-        monkeypatch.setattr(for_you_app, 'notify', notify)
-        await for_you_app.action_show_for_you()
-        screen = for_you_app.screen
+        screen, notify = await open_for_you_with_notification_spy(for_you_app, monkeypatch)
         await pilot.press(']', ']', '[')
         for generation in range(1, 4):
             await wait_until(

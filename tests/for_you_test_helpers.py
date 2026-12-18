@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 from typing import cast
+from unittest.mock import Mock
 
 from httpx import Request, Response
 import pytest
@@ -90,6 +91,16 @@ def install_for_you_fixtures(monkeypatch: pytest.MonkeyPatch, mode: str) -> ForY
         # Freeze only the indicator's animation clock, not asyncio timers or Jira logic.
         monkeypatch.setattr('textual.widgets._loading_indicator.time', lambda: 123.0)
     return state
+
+
+async def open_for_you_with_notification_spy(
+    app: JiraApp, monkeypatch: pytest.MonkeyPatch
+) -> tuple[ForYouScreen, Mock]:
+    notify = Mock()
+    monkeypatch.setattr(app, 'notify', notify)
+    await app.action_show_for_you()
+    assert isinstance(app.screen, ForYouScreen)
+    return app.screen, notify
 
 
 async def prepare_for_you_tab(

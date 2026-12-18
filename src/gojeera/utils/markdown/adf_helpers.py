@@ -8,6 +8,14 @@ from markdown_it import MarkdownIt
 from mdit_py_plugins.tasklists import tasklists_plugin
 
 from gojeera.internal.store.config import CONFIGURATION
+from gojeera.utils.markdown.adf_tables import prepare_table_text, render_document_tables
+from gojeera.utils.markdown.mdit_adf_tables import (
+    LIST_BREAK,
+    LIST_END,
+    LIST_START,
+    decode_cell_inlines,
+    tables_plugin,
+)
 from gojeera.utils.system.text_sanitization import strip_terminal_control_sequences
 
 GOJEERA_DATE_MARKER_PREFIX = '__GOJEERA_DATE_START__'
@@ -461,8 +469,11 @@ def render_task_checkboxes(text: str) -> str:
 
         fixed_lines.append(line)
         previous_line = line
-    text = '\n'.join(fixed_lines)
+    return render_markdown_checkboxes('\n'.join(fixed_lines))
 
+
+def render_markdown_checkboxes(text: str) -> str:
+    """Preview existing Markdown without the ADF renderer’s list spacing repairs."""
     lines = text.split('\n')
     result_lines = []
 
@@ -598,83 +609,6 @@ def _convert_panels_to_alerts(markdown: str) -> str:
         i += 1
 
     return '\n'.join(result_lines)
-
-
-def _normalize_single_cell_tables(markdown: str) -> str:
-    """Normalize single-row/single-cell tables to a parseable compact format.
-
-    atlas_doc_parser renders a table with one row and one cell as:
-
-    | A<br> |
-
-    which markdown-it parses as a paragraph, not as a table. This workaround
-    rewrites that shape to:
-
-    | A |
-    |-|
-
-    so Markdown->ADF parsing can recover a table node.
-
-    Args:
-        markdown: Markdown text potentially containing table output from atlas_doc_parser
-
-    Returns:
-        Markdown with single-row/single-cell table rows normalized
-    """
-    if '<br>' not in markdown:
-        return markdown
-
-    row_pattern = re.compile(r'^(?P<indent>\s*)\|\s*(?P<cell>(?:\\\||[^|\n])*)\s*<br>\s*\|\s*$')
-    separator_pattern = re.compile(r'^\s*\|\s*-+\s*\|\s*$')
-    table_like_pattern = re.compile(r'^\s*\|.*\|\s*$')
-
-    lines = markdown.split('\n')
-    normalized_lines = []
-    i = 0
-
-    while i < len(lines):
-        line = lines[i]
-        match = row_pattern.match(line) if '<br>' in line else None
-
-        if not match:
-            normalized_lines.append(line)
-            i += 1
-            continue
-
-        previous_lines = lines[i - 1 : i]
-        next_lines = lines[i + 1 : i + 2]
-        previous_line = previous_lines[0] if previous_lines else ''
-        next_line = next_lines[0] if next_lines else ''
-
-        previous_is_table_like = bool(table_like_pattern.match(previous_line))
-        next_is_table_like = bool(table_like_pattern.match(next_line))
-        next_is_separator = bool(separator_pattern.match(next_line))
-
-        indent = match.group('indent')
-        cell_text = match.group('cell').strip()
-
-        if next_is_separator and not previous_is_table_like:
-            following_lines = lines[i + 2 : i + 3]
-            next_after_separator = following_lines[0] if following_lines else ''
-            normalized_lines.append(f'{indent}| {cell_text} |')
-            normalized_lines.append(f'{indent}|-|')
-            if next_after_separator.strip() != '':
-                normalized_lines.append('')
-            i += 2
-            continue
-
-        if not previous_is_table_like and not next_is_table_like:
-            normalized_lines.append(f'{indent}| {cell_text} |')
-            normalized_lines.append(f'{indent}|-|')
-            if next_line.strip() != '':
-                normalized_lines.append('')
-            i += 1
-            continue
-
-        normalized_lines.append(line)
-        i += 1
-
-    return '\n'.join(normalized_lines)
 
 
 def fix_ordered_list_attrs(adf: dict) -> dict:
@@ -924,7 +858,7 @@ def convert_adf_to_markdown(
     from atlas_doc_parser.api import parse_node
 
     fixed_value = replace_media_with_text(
-        value,
+        prepare_table_text(value),
         rendered_body=rendered_body,
         base_url=base_url,
         media_attachment_details=media_attachment_details,
@@ -938,6 +872,8 @@ def convert_adf_to_markdown(
     fixed_value = replace_date_with_colored_text(fixed_value)
     fixed_value = replace_status_with_colored_text(fixed_value)
     fixed_value = replace_decision_with_styled_text(fixed_value)
+    table_rows: dict[str, str] = {}
+    fixed_value = render_document_tables(fixed_value, table_rows)
     markdown = parse_node(fixed_value).to_markdown(ignore_error=True)
 
     markdown = re.sub(r'(```\w*\n.*?)\n\n```', r'\1\n```', markdown, flags=re.DOTALL)
@@ -945,18 +881,17 @@ def convert_adf_to_markdown(
     markdown = markdown.lstrip('\n')
 
     markdown = _normalize_inline_code_padding(markdown)
+    markdown = render_task_checkboxes(markdown)
+    markdown = _convert_panels_to_alerts(markdown)
+
+    if table_rows:
+        markdown = re.sub(r'\x00row[0-9]+\x00', lambda match: table_rows[match[0]], markdown)
 
     markdown = _convert_status_markers_to_inline_code(markdown)
 
     markdown = _convert_date_markers_to_inline_code(markdown)
 
     markdown = _convert_decision_markers_to_inline_code(markdown)
-
-    markdown = render_task_checkboxes(markdown)
-
-    markdown = _convert_panels_to_alerts(markdown)
-
-    markdown = _normalize_single_cell_tables(markdown)
 
     return markdown
 
@@ -1092,119 +1027,133 @@ def _convert_blockquote_tokens(
     Returns:
         Tuple of (blockquote_node, end_index), or (node, end_index, warnings) if track_warnings=True
     """
-    warnings: list[str] = []
-    i = start_index + 1
-    blockquote_content = []
-
-    is_alert = False
-    alert_type = None
-    alert_content_starts_at = -1
-
-    temp_i = i
-    while temp_i < len(tokens):
-        token = tokens[temp_i]
-        if token.type == 'blockquote_close':
-            break
-        if token.type == 'paragraph_open':
-            next_tokens = tokens[temp_i + 1 : temp_i + 2]
-            if next_tokens and next_tokens[0].type == 'inline':
-                inline_content = next_tokens[0].content.strip()
-
-                alert_match = re.match(r'\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]', inline_content)
-                if alert_match:
-                    is_alert = True
-                    alert_type_text = alert_match.group(1)
-
-                    alert_type_map = {
-                        'NOTE': 'info',
-                        'TIP': 'success',
-                        'IMPORTANT': 'note',
-                        'WARNING': 'warning',
-                        'CAUTION': 'error',
-                    }
-                    alert_type = alert_type_map.get(alert_type_text, 'info')
-                    alert_content_starts_at = temp_i
-                    break
-        temp_i += 1
-
-    while i < len(tokens):
-        token = tokens[i]
-
-        if token.type == 'blockquote_close':
-            break
-
-        if is_alert and i == alert_content_starts_at and token.type == 'paragraph_open':
-            i += 1
-            inline_token = tokens[i]
-
-            if inline_token.children:
-                filtered_children = []
-                skip_next_softbreak = False
-
-                for child in inline_token.children:
-                    if child.type == 'text' and child.content.strip().startswith('[!'):
-                        skip_next_softbreak = True
-                        continue
-                    if skip_next_softbreak and child.type == 'softbreak':
-                        skip_next_softbreak = False
-                        continue
-                    filtered_children.append(child)
-
-                if filtered_children:
-                    if track_warnings:
-                        inline_result = cast(
-                            tuple[list[dict], list[str]],
-                            _convert_inline_tokens(filtered_children, track_warnings=True),
-                        )
-                        para_content, inline_warnings = inline_result
-                        warnings.extend(inline_warnings)
-                    else:
-                        para_content = _convert_inline_tokens(filtered_children)
-
-                    if para_content:
-                        blockquote_content.append({'type': 'paragraph', 'content': para_content})
-
-            i += 2
-            continue
-
-        if token.type in (
-            'paragraph_open',
-            'heading_open',
-            'bullet_list_open',
-            'ordered_list_open',
-            'fence',
-            'blockquote_open',
+    end = start_index + 1
+    while end < len(tokens):
+        if (
+            tokens[end].type == 'blockquote_close'
+            and tokens[end].level == tokens[start_index].level
         ):
-            if track_warnings:
-                nested_result = cast(
-                    tuple[list[dict], list[str]],
-                    _convert_tokens_to_adf([token] + tokens[i + 1 : i + 100], track_warnings=True),
-                )
-                nested_content, nested_warnings = nested_result
-                warnings.extend(nested_warnings)
-                if nested_content:
-                    blockquote_content.extend(nested_content)
-            else:
-                nested_content = _convert_tokens_to_adf([token] + tokens[i + 1 : i + 100])
-                if nested_content:
-                    blockquote_content.extend(nested_content)
+            break
+        end += 1
 
-            if token.type == 'paragraph_open':
-                i += 3
+    body = tokens[start_index + 1 : end]
+    node: dict = {'type': 'blockquote'}
+    if len(body) >= 3 and body[0].type == 'paragraph_open' and body[1].type == 'inline':
+        alert = re.match(r'\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]', body[1].content.strip())
+        if alert:
+            types = {
+                'NOTE': 'info',
+                'TIP': 'success',
+                'IMPORTANT': 'note',
+                'WARNING': 'warning',
+                'CAUTION': 'error',
+            }
+            node = {'type': 'panel', 'attrs': {'panelType': types[alert.group(1)]}}
+            children = list(body[1].children or [])
+            if children and children[0].type == 'text':
+                remaining = children[0].content.lstrip().removeprefix(alert.group()).lstrip()
+                if remaining:
+                    children[0] = children[0].copy(content=remaining)
+                else:
+                    children.pop(0)
+            if children and children[0].type == 'softbreak':
+                children.pop(0)
+            if children:
+                body[1] = body[1].copy(children=children)
             else:
-                i += 1
-        else:
-            i += 1
-
-    if is_alert:
-        node = {'type': 'panel', 'attrs': {'panelType': alert_type}, 'content': blockquote_content}
-    else:
-        node = {'type': 'blockquote', 'content': blockquote_content}
+                body = body[3:]
 
     if track_warnings:
-        return (node, i + 1, warnings)
-    else:
-        return (node, i + 1)
+        node['content'], warnings = cast(
+            tuple[list[dict], list[str]], _convert_tokens_to_adf(body, track_warnings=True)
+        )
+        return node, end + 1, warnings
+    node['content'] = _convert_tokens_to_adf(body)
+    return node, end + 1
+
+
+def _cell_list_blocks(source: str, track_warnings: bool) -> tuple[list[dict], list[str]]:
+    """Parse the marked list without interpreting its pipes as another table."""
+    parser = getattr(_ADF_PARSERS, 'cell_list', None)
+    if parser is None:
+        parser = (
+            MarkdownIt('commonmark')
+            .enable('strikethrough')
+            .disable(
+                [
+                    'code',
+                    'fence',
+                    'blockquote',
+                    'hr',
+                    'reference',
+                    'html_block',
+                    'heading',
+                    'lheading',
+                ]
+            )
+        )
+        _ADF_PARSERS.cell_list = parser
+    tokens = parser.parse(source)
+    for token in tokens:
+        if token.children:
+            decode_cell_inlines(token.children)
+    result = _convert_tokens_to_adf(tokens, track_warnings=track_warnings)
+    return result if isinstance(result, tuple) else (result, [])
+
+
+def _table_cell_blocks(inline, track_warnings: bool) -> tuple[list[dict], list[str]]:
+    """Restore marked lists and code blocks between ordinary cell paragraphs."""
+    blocks: list[dict] = []
+    warnings: list[str] = []
+    children = inline.children or []
+    start = 0
+
+    def append_paragraph(stop: int) -> None:
+        if stop > start:
+            _append_paragraph_from_inline_token(
+                inline.copy(children=children[start:stop]),
+                target_content=blocks,
+                warnings=warnings,
+                track_warnings=track_warnings,
+            )
+
+    for i, child in enumerate(children):
+        if i < start:
+            continue
+        end = i
+        if child.content == LIST_START and 'list_offset' in child.meta:
+            left = child.meta['list_offset'] + len(LIST_START)
+            lines = []
+            for end in range(i + 1, len(children)):
+                marker = children[end]
+                if 'list_offset' not in marker.meta:
+                    continue
+                right = marker.meta['list_offset']
+                lines.append(inline.content[left:right])
+                if marker.content == LIST_END:
+                    break
+                left = right + len(LIST_BREAK)
+            else:
+                continue
+            restored, list_warnings = _cell_list_blocks('\n'.join(lines), track_warnings)
+            warnings.extend(list_warnings)
+        elif 'block_language' in child.meta:
+            block: dict = {
+                'type': 'codeBlock',
+                'content': [{'type': 'text', 'text': child.content}] if child.content else [],
+            }
+            if child.meta['block_language']:
+                block['attrs'] = {'language': child.meta['block_language']}
+            restored = [block]
+        else:
+            continue
+        append_paragraph(i - 1 if i > start and children[i - 1].type == 'hardbreak' else i)
+        blocks.extend(restored)
+        start = end + 1
+        if start < len(children) and children[start].type == 'hardbreak':
+            start += 1
+    append_paragraph(len(children))
+    return blocks or [{'type': 'paragraph', 'content': []}], warnings
 
 
 def _convert_table_tokens(
@@ -1223,72 +1172,44 @@ def _convert_table_tokens(
     warnings: list[str] = []
     i = start_index + 1
     table_rows = []
+    if track_warnings:
+        warnings.extend(tokens[start_index].meta.get('table_warnings', []))
 
-    def convert_table_cell(inline_token) -> tuple[list[dict], list[str]]:
-        return _convert_inline_token_children(inline_token, track_warnings=track_warnings)
-
-    def build_table_cell_node(cell_type: str, cell_content: list[dict]) -> dict:
-        return {
-            'type': cell_type,
-            'content': [{'type': 'paragraph', 'content': cell_content}] if cell_content else [],
-        }
-
-    while i < len(tokens):
+    cells: list[dict] = []
+    while i < len(tokens) and tokens[i].type != 'table_close':
         token = tokens[i]
-
-        if token.type == 'table_close':
-            break
-
-        if token.type == 'thead_open':
-            i += 1
-            i += 1
-            header_cells = []
-
-            while i < len(tokens) and tokens[i].type != 'tr_close':
-                if tokens[i].type == 'th_open':
-                    i += 1
-                    inline_token = tokens[i]
-                    cell_content, cell_warnings = convert_table_cell(inline_token)
-                    warnings.extend(cell_warnings)
-                    header_cells.append(build_table_cell_node('tableHeader', cell_content))
-                    i += 2
-                else:
-                    i += 1
-
-            if header_cells:
-                table_rows.append({'type': 'tableRow', 'content': header_cells})
-            i += 2
-
-        elif token.type == 'tbody_open':
-            i += 1
-
-            while i < len(tokens) and tokens[i].type != 'tbody_close':
-                if tokens[i].type == 'tr_open':
-                    i += 1
-                    row_cells = []
-
-                    while i < len(tokens) and tokens[i].type != 'tr_close':
-                        if tokens[i].type == 'td_open':
-                            i += 1
-                            inline_token = tokens[i]
-                            cell_content, cell_warnings = convert_table_cell(inline_token)
-                            warnings.extend(cell_warnings)
-                            row_cells.append(build_table_cell_node('tableCell', cell_content))
-                            i += 2
-                        else:
-                            i += 1
-
-                    if row_cells:
-                        table_rows.append({'type': 'tableRow', 'content': row_cells})
-                    i += 1
-                else:
-                    i += 1
-
-            i += 1
-        else:
-            i += 1
+        if token.type == 'tr_open':
+            cells = []
+        elif token.type in ('th_open', 'td_open'):
+            inline = tokens[i + 1]
+            if inline.meta.get('covered'):
+                i += 1
+                continue
+            default_type = 'tableHeader' if token.type == 'th_open' else 'tableCell'
+            cell_type = inline.meta.get('adf_cell_type', default_type)
+            blocks, cell_warnings = _table_cell_blocks(inline, track_warnings)
+            warnings.extend(cell_warnings)
+            cell: dict = {'type': cell_type, 'content': blocks}
+            attrs = dict(inline.meta.get('formatting', {}))
+            if 'span' in inline.meta:
+                width, height = inline.meta['span']
+                attrs.update(
+                    {
+                        key: size
+                        for key, size in [('colspan', width), ('rowspan', height)]
+                        if size > 1
+                    }
+                )
+            if attrs:
+                cell['attrs'] = attrs
+            cells.append(cell)
+        elif token.type == 'tr_close':
+            table_rows.append({'type': 'tableRow', 'content': cells})
+        i += 1
 
     table_node = {'type': 'table', 'content': table_rows}
+    if formatting := tokens[start_index].meta.get('formatting'):
+        table_node['attrs'] = formatting
 
     if track_warnings:
         return (table_node, i + 1, warnings)
@@ -1317,7 +1238,7 @@ def _detect_malformed_markdown(_text: str, tokens: list) -> list[str]:
                     if child.type == 'text' and child.content:
                         text_content = child.content
 
-                        if '**' in text_content:
+                        if '**' in text_content and '&#42;' not in token.content:
                             count = text_content.count('**')
                             if count % 2 != 0:
                                 if line_num:
@@ -1325,21 +1246,23 @@ def _detect_malformed_markdown(_text: str, tokens: list) -> list[str]:
                                         f'Line {line_num}: Unclosed bold marker (**) in "{text_content[:50]}"'
                                     )
 
-                        if text_content.count('`') % 2 != 0:
+                        if '`' in token.content and text_content.count('`') % 2 != 0:
                             if line_num:
                                 warnings.append(
                                     f'Line {line_num}: Unclosed code marker (`) in "{text_content[:50]}"'
                                 )
 
-                        if re.search(r'!\[[^\]]*$', text_content):
+                        if '![' in token.content and re.search(r'!\[[^\]]*$', text_content):
                             if line_num:
                                 warnings.append(
                                     f'Line {line_num}: Incomplete image syntax in "{text_content[:50]}"'
                                 )
 
-                        if re.search(r'\[[^\]]+\](?!\()', text_content):
+                        if '&#91;' not in token.content and re.search(
+                            r'\[[^\]]+\](?!\()', text_content
+                        ):
                             is_task_marker = re.match(
-                                r'^-?\s*\[([ xX])\](\s|$)', text_content.strip()
+                                r'^(?:-\s*)*\[([ xX])\](\s|$)', text_content.strip()
                             )
 
                             is_alert_marker = re.search(
@@ -1402,7 +1325,7 @@ def text_to_adf(text: str, track_warnings: bool = False) -> dict | tuple[dict, l
 
     parser: MarkdownIt | None = getattr(_ADF_PARSERS, 'markdown', None)
     if parser is None:
-        parser = MarkdownIt('gfm-like').use(tasklists_plugin)
+        parser = MarkdownIt('gfm-like').use(tasklists_plugin).use(tables_plugin)
         _ADF_PARSERS.markdown = parser
     tokens = parser.parse(text)
 
@@ -1543,7 +1466,7 @@ def _convert_tokens_to_adf(
                     tuple[list[dict], int], _convert_list_tokens(tokens, i, 'orderedList')
                 )
                 list_content, i = list_result
-            content.append({'type': 'orderedList', 'content': list_content})
+            content.append(_ordered_list_node(token, list_content))
 
         elif token.type == 'fence':
             attrs: dict[str, str] = {}
@@ -1647,6 +1570,13 @@ def _append_paragraph_from_inline_token(
         target_content.append({'type': 'paragraph', 'content': para_content})
 
 
+def _ordered_list_node(token, items: list[dict]) -> dict:
+    node: dict = {'type': 'orderedList', 'content': items}
+    if token.attrGet('start') is not None:
+        node['attrs'] = {'order': token.attrGet('start')}
+    return node
+
+
 def _convert_list_tokens(
     tokens: list, start_index: int, list_type: str, track_warnings: bool = False
 ) -> tuple[list[dict], int] | tuple[list[dict], int, list[str]]:
@@ -1705,7 +1635,7 @@ def _convert_list_tokens(
                         track_warnings=track_warnings,
                     )
                     warnings.extend(nested_warnings)
-                    item_content.append({'type': 'orderedList', 'content': nested_content})
+                    item_content.append(_ordered_list_node(inner_token, nested_content))
 
                 else:
                     i += 1
@@ -1747,10 +1677,17 @@ def _convert_inline_tokens(
         token = tokens[i]
 
         if token.type == 'text':
+            if not token.content:
+                i += 1
+                continue
             text_node = {'type': 'text', 'text': token.content}
             if active_marks:
                 text_node['marks'] = [{'type': mark} for mark in active_marks]
             content.append(text_node)
+            i += 1
+
+        elif token.type == 'hardbreak' and token.meta.get('table_break'):
+            content.append({'type': 'hardBreak'})
             i += 1
 
         elif token.type == 'strong_open':
@@ -1770,7 +1707,11 @@ def _convert_inline_tokens(
             i += 1
 
         elif token.type == 'code_inline':
-            if date_match := re.fullmatch(r'\[date\](\d{4}-\d{2}-\d{2})', token.content):
+            if 'status' in token.meta:
+                content.append({'type': 'status', 'attrs': token.meta['status']})
+            elif not token.meta.get('literal_code') and (
+                date_match := re.fullmatch(r'\[date\](\d{4}-\d{2}-\d{2})', token.content)
+            ):
                 try:
                     timestamp_ms = str(
                         int(
@@ -1802,7 +1743,7 @@ def _convert_inline_tokens(
 
             link_text = ''
             while i < len(tokens) and tokens[i].type != 'link_close':
-                if tokens[i].type == 'text':
+                if tokens[i].type in ('text', 'code_inline'):
                     link_text += tokens[i].content
                 i += 1
 

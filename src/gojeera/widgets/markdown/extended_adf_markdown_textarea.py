@@ -13,7 +13,7 @@ from gojeera.utils.data.fields import (
     BaseField,
     FieldMode,
 )
-from gojeera.utils.markdown.adf_helpers import render_task_checkboxes, text_to_adf
+from gojeera.utils.markdown.adf_helpers import render_markdown_checkboxes, text_to_adf
 from gojeera.utils.ui.delayed_lookup import cancel_delayed_lookup, schedule_delayed_lookup
 from gojeera.widgets.markdown.extended_textarea import ExtendedTextArea
 from gojeera.widgets.markdown.gojeera_markdown import GojeeraMarkdown
@@ -208,7 +208,7 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
                 current_text = self.textarea.text if hasattr(self.textarea, 'text') else ''
                 if current_text != self._preview_source:
                     preview_text = (
-                        render_task_checkboxes(current_text)
+                        render_markdown_checkboxes(current_text)
                         if current_text.strip()
                         else '_No content to preview_'
                     )

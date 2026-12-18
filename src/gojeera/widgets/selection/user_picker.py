@@ -4,15 +4,7 @@ from typing import Any
 
 from textual.reactive import Reactive, reactive
 
-from gojeera.utils.data.fields import (
-    BaseField,
-    BaseUpdateField,
-    configure_select_field_for_mode,
-    normalized_selection_value,
-    optional_selection_value_has_changed,
-    require_update_mode,
-    selection_update_payload,
-)
+from gojeera.utils.data import fields
 from gojeera.utils.data.fields import (
     FieldMode as UserFieldMode,
 )
@@ -26,7 +18,7 @@ from gojeera.widgets.selection.user_selection_input import (
 logger = logging.getLogger(__name__)
 
 
-class UserPicker(UnassignedUserSelect, BaseField, BaseUpdateField):
+class UserPicker(UnassignedUserSelect, fields.BaseField, fields.BaseUpdateField):
     """
     User picker widget.
     """
@@ -78,7 +70,7 @@ class UserPicker(UnassignedUserSelect, BaseField, BaseUpdateField):
             self.pending_display_name = original_display_name
             self.update_enabled = field_supports_update
 
-        configure_select_field_for_mode(
+        fields.configure_select_field_for_mode(
             widget=self,
             mode=mode,
             field_id=field_id,
@@ -105,7 +97,7 @@ class UserPicker(UnassignedUserSelect, BaseField, BaseUpdateField):
     ) -> None:
         normalized_options = list(options)
         current_options = list(getattr(self, '_options', []) or [])
-        selection_changed = normalized_selection_value(self.value) != selection
+        selection_changed = fields.normalized_selection_value(self.value) != selection
         options_changed = current_options != with_unassigned_option(normalized_options)
 
         if options_changed or selection_changed:
@@ -132,16 +124,16 @@ class UserPicker(UnassignedUserSelect, BaseField, BaseUpdateField):
     def get_value_for_create(self) -> str | None:
         if self.mode != UserFieldMode.CREATE:
             raise ValueError('get_value_for_create() only valid in CREATE mode')
-        return normalized_selection_value(self.value)
+        return fields.normalized_selection_value(self.value)
 
     def get_value_for_update(self) -> dict | None:
-        require_update_mode(self.mode, 'get_value_for_update()')
-        return selection_update_payload(self.value, 'accountId')
+        fields.require_update_mode(self.mode, 'get_value_for_update()')
+        return fields.selection_update_payload(self.value, 'accountId')
 
     @property
     def value_has_changed(self) -> bool:
-        require_update_mode(self.mode, 'value_has_changed')
-        return optional_selection_value_has_changed(
+        fields.require_update_mode(self.mode, 'value_has_changed')
+        return fields.optional_selection_value_has_changed(
             original_value=self.original_value,
-            current_value=normalized_selection_value(self.value),
+            current_value=fields.normalized_selection_value(self.value),
         )

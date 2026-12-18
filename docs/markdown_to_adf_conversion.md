@@ -31,8 +31,8 @@ Markdown input.
 | `codeBlock`     | `lang\n...\n`       | `atlas_doc_parser` + fixes    |
 | `blockquote`    | `> text`            | `atlas_doc_parser`            |
 | `panel`         | `> [!TYPE]`         | `_convert_panels_to_alerts()` |
-| `table`         | Markdown table      | `atlas_doc_parser`            |
-| `tableRow`      | Table row           | `atlas_doc_parser`            |
+| `table`         | Markdown table      | `render_document_tables()`    |
+| `tableRow`      | Table row           | `_render_table()`             |
 | `tableHeader`   | Header cell         | `atlas_doc_parser`            |
 | `tableCell`     | Body cell           | `atlas_doc_parser`            |
 | `rule`          | `---`               | `atlas_doc_parser`            |
@@ -80,7 +80,7 @@ Markdown input.
 | `> [!WARNING]`      | `panel` (warning)            | `_convert_blockquote_tokens()` |
 | `> [!CAUTION]`      | `panel` (error)              | `_convert_blockquote_tokens()` |
 | Markdown table      | `table` + `tableRow` + cells | `_convert_table_tokens()`      |
-| `\| A \|` + `\|-\|` | Single-cell table workaround | `_convert_table_tokens()`      |
+| `\| A \|` + `\|-\|` | Single-cell table            | `_convert_table_tokens()`      |
 | `---`               | `rule`                       | `_convert_tokens_to_adf()`     |
 
 ### Inline Patterns
@@ -160,27 +160,50 @@ The conversion from ADF to Markdown follows these steps (in order):
 7. **`replace_date_with_colored_text()`** - Add internal date placeholders
 8. **`replace_status_with_colored_text()`** - Add internal status placeholders
 9. **`replace_decision_with_styled_text()`** - Add internal decision placeholders
-10. **`atlas_doc_parser.parse_node().to_markdown()`** - Core ADF→Markdown
+10. **`render_document_tables()`** - Render tables recursively as described below.
+11. **`atlas_doc_parser.parse_node().to_markdown()`** - Core ADF→Markdown
    conversion. The renderer loads when this conversion first runs.
-11. **Postprocessing**:
+12. **Postprocessing**:
     - Strip extra blank lines in code blocks
     - Strip leading newlines
     - **`_normalize_inline_code_padding()`** - Collapse inline code spans emitted
       as `` ` padded code ` `` into single-backtick spans when the padding came
       from ADF mark boundaries
+    - **`render_task_checkboxes()`** - Replace `- [ ]`/`- [x]` with `☐`/`☑`
+    - **`_convert_panels_to_alerts()`** - Convert panel blockquotes to
+      GitHub alerts
+    - Restore table rows before converting inline Jira markers.
     - **`_convert_status_markers_to_inline_code()`** - Convert internal status
       placeholders to `[status:c]text`
     - **`_convert_date_markers_to_inline_code()`** - Convert internal date
       placeholders to `[date]text`
     - **`_convert_decision_markers_to_inline_code()`** - Convert internal
       decision placeholders to `[decision:s]text`
-    - **`_render_task_checkboxes()`** - Replace `- [ ]`/`- [x]` with `☐`/`☑`
-    - **`_convert_panels_to_alerts()`** - Convert panel blockquotes to
-      GitHub alerts
-    - **`_normalize_single_cell_tables()`** - Rewrite single-row/single-cell
-      table output from `| A<br> |` to `| A |` + `|-|` so Markdown→ADF parsing
-      recognizes it as a table. The normalizer skips matching on lines without
-      the literal `<br>` marker.
+
+### Tables
+
+`render_document_tables()` writes a separator after the first row, even for
+single-column and headerless tables. Leave a blank line after the last row
+to keep following text outside the table. Escape literal pipes with `\|`.
+Paragraph boundaries and line breaks inside cells become `<br>` and import
+as ADF `hardBreak` nodes.
+
+Keep `<!--gojeera:...-->` comments when editing. The shared `tables_plugin`
+hides them in previews and uses them to restore Jira features on import.
+
+| Marker | Meaning |
+| --- | --- |
+| `td` / `th` | Data cell in the first row / header in a later row |
+| `span=2x3` | Merge two columns across three rows. Typing in a covered cell undoes the merge. |
+| `table=...` | Layout, width, display mode and row numbering on the first cell |
+| `cell=...` | Background and column widths |
+| `list` … `/list` | Bullet or ordered list. Use `<br />` between lines and `<br>` within an item. |
+| `code=python` … `end` | Code block with its language and line breaks |
+| `inline` | Literal inline code that resembles a Jira date |
+| `status=color:localId` | Jira status whose label can be edited |
+
+Table and cell settings use URL-encoded JSON. Invalid settings are dropped
+with a warning. Invalid merges fall back to separate cells to preserve text.
 
 ### Sanitization Notes
 

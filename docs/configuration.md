@@ -124,8 +124,8 @@ search_on_startup: false
 
 Press **F10** or open **For You** from the command palette to see a personal
 work feed in a modal. Select a row with Enter to open the work item, Ctrl+R
-to refresh, or Escape to close. Mentions loads when you first open its tab.
-After that, Ctrl+R also refreshes Mentions. Selecting an item closes clean
+to refresh, or Escape to close. Mentions and Backlog each load when you
+first open their tab. Ctrl+R refreshes all loaded tabs. Selecting an item closes clean
 overlays and returns to the workspace; an editor with unsaved changes blocks
 navigation until you finish or close it. Startup behavior is unchanged.
 
@@ -144,7 +144,7 @@ for_you:
 - **`recent_days`** (1–365): Lookback for assigned/watched updates and comment
   activity. Updated items can include completed work and your own changes.
 - **`items_per_section`** (1–200): Maximum displayed items per tab. Due items
-  are ordered earliest first; updates and mentions are newest first.
+  are ordered earliest first; updates, mentions, and backlog items are newest first.
 - **`mention_scan_items`** (1–200): Maximum recently updated accessible items
   whose comments are scanned for mentions, across all projects, not just
   assigned/watched items. Only candidates returned by an account-ID comment text

@@ -16,7 +16,7 @@ from gojeera.internal.models.work_items import (
 from gojeera.internal.store.config import ForYouConfig
 from gojeera.utils.jira.jql import quote_jql_string
 
-ForYouSection = Literal['due', 'updated', 'mentions']
+ForYouSection = Literal['due', 'updated', 'mentions', 'backlog']
 
 SEARCH_FIELDS = ['summary', 'status', 'issuetype', 'duedate', 'updated']
 MENTION_SCAN_TIMEOUT_SECONDS = 55.0
@@ -111,6 +111,9 @@ class ForYouService:
                     'ORDER BY duedate ASC, updated DESC'
                 )
                 note = f'Open assignments overdue or due within {self.config.due_soon_days} days.'
+            elif section == 'backlog':
+                jql = 'assignee = currentUser() AND statusCategory = "To Do" ORDER BY updated DESC'
+                note = 'Your assignments in the To Do status category.'
             else:
                 jql = (
                     '(assignee = currentUser() OR watcher = currentUser()) '

@@ -25,8 +25,8 @@ from .test_helpers import wait_until
 
 FOR_YOU_NOW = datetime(2026, 7, 1, 12, tzinfo=UTC)
 FOR_YOU_ACCOUNT_ID = '555000:11111111-1111-1111-1111-111111111111'
-FOR_YOU_SECTIONS: tuple[ForYouSection, ...] = ('due', 'updated', 'mentions')
-FOR_YOU_ROW_COUNTS = {'due': 3, 'updated': 3, 'mentions': 2}
+FOR_YOU_SECTIONS: tuple[ForYouSection, ...] = ('due', 'updated', 'mentions', 'backlog')
+FOR_YOU_ROW_COUNTS = {'due': 3, 'updated': 3, 'mentions': 2, 'backlog': 2}
 FIXTURES_DIR = Path(__file__).parent / 'fixtures'
 
 
@@ -55,6 +55,7 @@ def install_for_you_fixtures(monkeypatch: pytest.MonkeyPatch, mode: str) -> ForY
         '(assignee = currentUser() OR watcher = currentUser()) '
         'AND updated >= -7d ORDER BY updated DESC': 'updated',
         f'updated >= -7d AND comment ~ {account_phrase} ORDER BY updated DESC': 'mentions',
+        'assignee = currentUser() AND statusCategory = "To Do" ORDER BY updated DESC': 'backlog',
     }
 
     async def search(request: Request) -> Response:
@@ -117,7 +118,7 @@ async def prepare_for_you_tab(
         await pilot.press(']')
     await pilot.pause()
     assert screen.tabs.active == f'for-you-{section}'
-    requested = FOR_YOU_SECTIONS if section == 'mentions' else FOR_YOU_SECTIONS[:2]
+    requested = FOR_YOU_SECTIONS[: max(2, FOR_YOU_SECTIONS.index(section) + 1)]
     await wait_until(lambda: set(state.searches) == set(requested))
     if state.mode == 'loading':
         assert all(screen.query_one(f'#for-you-{tab}', TabPane).loading for tab in requested)

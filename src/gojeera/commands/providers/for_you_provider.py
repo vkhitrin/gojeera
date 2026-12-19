@@ -11,6 +11,6 @@ class ForYouCommandProvider(ActionCommandProvider):
             yield (
                 'For You',
                 'show_for_you',
-                'Due assignments, recent updates, and best-effort mentions',
+                'Due assignments, recent updates, best-effort mentions, and backlog',
                 app,
             )

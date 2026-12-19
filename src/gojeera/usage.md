@@ -21,11 +21,12 @@ panel on the right.
 
 Press **F10** or open **For You** from the command palette to view work items of interest.
 
-The modal contains three tabs:
+The modal contains four tabs.
 
-- **Due Soon & Overdue**: Open work assigned to you that is overdue or nearing its due date
-- **Recently Updated**: Assigned or watched work with recent updates
-- **Mentions**: Work items mentioning you in recently created or edited comments
+- **Due Soon & Overdue** shows open work assigned to you that is overdue or nearing its due date.
+- **Recently Updated** shows assigned or watched work with recent updates.
+- **Mentions** shows work items mentioning you in recently created or edited comments.
+- **Backlog** shows your assignments in the To Do status category, most recently updated first, with no date cutoff.
 
 ## Authenticating With Atlassian Jira
 

@@ -5,7 +5,7 @@ from textual.widgets import TabPane
 
 from gojeera.internal.jira.for_you import ForYouResult, ForYouService
 
-from .for_you_test_helpers import open_for_you_with_notification_spy
+from .for_you_test_helpers import FOR_YOU_SECTIONS, open_for_you_with_notification_spy
 from .test_helpers import wait_until
 
 
@@ -78,7 +78,7 @@ async def test_unexpected_service_error_has_structured_feedback(for_you_app, mon
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('section', ['due', 'updated', 'mentions'])
+@pytest.mark.parametrize('section', FOR_YOU_SECTIONS)
 async def test_display_caps_preserve_rows_and_report_limited_results(for_you_app, section):
     for_you_app.config.for_you.items_per_section = 1
     async with for_you_app.run_test(size=(120, 40)):

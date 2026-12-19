@@ -25,6 +25,7 @@ SECTIONS: tuple[tuple[ForYouSection, str], ...] = (
     ('due', 'Due Soon & Overdue'),
     ('updated', 'Recently Updated'),
     ('mentions', 'Mentions'),
+    ('backlog', 'Backlog'),
 )
 
 
@@ -55,7 +56,7 @@ class ForYouScreen(ExtendedModalScreen[str]):
 
     def __init__(self) -> None:
         super().__init__()
-        self._mentions_requested = False
+        self._requested_sections: list[ForYouSection] = ['due', 'updated']
 
     @property
     def tabs(self) -> ExtendedTabbedContent:
@@ -109,16 +110,15 @@ class ForYouScreen(ExtendedModalScreen[str]):
         self._shift_active_tab(1)
 
     @on(ExtendedTabbedContent.TabActivated, '#for-you-tabs')
-    def on_mentions_tab_activated(self, event: ExtendedTabbedContent.TabActivated) -> None:
-        if event.pane.id == 'for-you-mentions' and not self._mentions_requested:
-            self._mentions_requested = True
-            self._refresh_sections('mentions')
+    def on_section_activated(self, event: ExtendedTabbedContent.TabActivated) -> None:
+        for section, _ in SECTIONS:
+            if event.pane.id == f'for-you-{section}' and section not in self._requested_sections:
+                self._requested_sections.append(section)
+                self._refresh_sections(section)
+                break
 
     def action_refresh_feed(self) -> None:
-        sections: tuple[ForYouSection, ...] = ('due', 'updated')
-        if self._mentions_requested:
-            sections += ('mentions',)
-        self._refresh_sections(*sections)
+        self._refresh_sections(*self._requested_sections)
 
     def _refresh_sections(self, *sections: ForYouSection) -> None:
         app = cast('JiraApp', self.app)

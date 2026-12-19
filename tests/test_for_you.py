@@ -545,7 +545,7 @@ async def test_modal_loading_resets_after_results_or_errors(jira_app, monkeypatc
         await jira_app.action_show_for_you()
         screen = jira_app.screen
         await pilot.pause()
-        await pilot.press(']', ']')
+        await pilot.press(']', ']', ']', '[')
         panes = list(screen.query(TabPane))
         assert all(pane.loading for pane in panes)
         modal_background = screen.query_one('#modal_outer').styles.background
@@ -591,7 +591,9 @@ async def test_modal_extended_tabs_support_brackets_and_jumping(
             ('[', 'due'),
             (']', 'updated'),
             (']', 'mentions'),
-            (']', 'mentions'),
+            (']', 'backlog'),
+            (']', 'backlog'),
+            ('[', 'mentions'),
             ('[', 'updated'),
             ('[', 'due'),
         ]:
@@ -610,7 +612,7 @@ async def test_modal_extended_tabs_support_brackets_and_jumping(
         if jumper_enabled:
             overlays = screen.query_one(ExtendedJumper).get_overlays()
             targets = {info.widget: info for info in overlays.values()}
-            for section in ('due', 'updated', 'mentions'):
+            for section in ('due', 'updated', 'mentions', 'backlog'):
                 assert targets[tabs.get_tab(f'for-you-{section}')].jump_mode == 'click'
             mention_key = targets[tabs.get_tab('for-you-mentions')].key
             await pilot.press('ctrl+backslash')

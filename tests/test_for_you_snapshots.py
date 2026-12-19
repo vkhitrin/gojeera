@@ -2,12 +2,12 @@
 
 import pytest
 
-from .for_you_test_helpers import prepare_for_you_tab
+from .for_you_test_helpers import FOR_YOU_SECTIONS, prepare_for_you_tab
 
 
 class TestForYouSnapshots:
     @pytest.mark.parametrize('for_you_app', ['textual-dark', 'textual-light'], indirect=True)
-    @pytest.mark.parametrize('section', ['due', 'updated', 'mentions'])
+    @pytest.mark.parametrize('section', FOR_YOU_SECTIONS)
     @pytest.mark.parametrize(
         'mock_jira_api_for_you', ['populated', 'empty', 'loading'], indirect=True
     )

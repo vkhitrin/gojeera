@@ -10,7 +10,7 @@ from gojeera.components.screens.for_you_screen import ForYouScreen
 from gojeera.components.screens.help_screen import HelpScreen
 from gojeera.widgets.layout.extended_table import ExtendedTable
 
-from .for_you_test_helpers import prepare_for_you_tab
+from .for_you_test_helpers import FOR_YOU_SECTIONS, prepare_for_you_tab
 from .test_helpers import wait_until
 
 
@@ -78,7 +78,7 @@ async def for_you_actions(for_you_app, mock_jira_api_for_you, monkeypatch, reque
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('for_you_actions', ['due', 'updated', 'mentions'], indirect=True)
+@pytest.mark.parametrize('for_you_actions', FOR_YOU_SECTIONS, indirect=True)
 async def test_for_you_shortcuts_use_highlighted_row_in_active_tab(for_you_actions):
     actions = for_you_actions
     await wait_until(lambda: actions.app.atlassian_context.server_info is not None)
@@ -110,7 +110,7 @@ async def test_for_you_shortcuts_use_highlighted_row_in_active_tab(for_you_actio
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('for_you_actions', ['due', 'updated', 'mentions'], indirect=True)
+@pytest.mark.parametrize('for_you_actions', FOR_YOU_SECTIONS, indirect=True)
 @pytest.mark.parametrize('mock_jira_api_for_you', ['empty', 'loading'], indirect=True)
 async def test_for_you_shortcuts_ignore_empty_and_loading_tabs(for_you_actions):
     actions = for_you_actions

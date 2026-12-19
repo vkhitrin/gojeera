@@ -1,0 +1,28 @@
+{
+  "issues": [
+    {
+      "id": "107",
+      "key": "ENG-107",
+      "fields": {
+        "summary": "Plan the next API release",
+        "status": {"id": "1", "name": "To Do"},
+        "issuetype": {"id": "10001", "name": "Task"},
+        "duedate": null,
+        "updated": "2026-06-15T09:00:00.000+0000"
+      }
+    },
+    {
+      "id": "108",
+      "key": "ENG-108",
+      "fields": {
+        "summary": "Document the deployment workflow",
+        "status": {"id": "2", "name": "Open"},
+        "issuetype": {"id": "10001", "name": "Task"},
+        "duedate": null,
+        "updated": "2026-05-20T08:30:00.000+0000"
+      }
+    }
+  ],
+  "nextPageToken": null,
+  "isLast": true
+}

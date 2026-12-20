@@ -1,11 +1,7 @@
 import logging
 
-from gojeera.utils.data.fields import (
-    BaseField,
-)
-from gojeera.utils.data.fields import (
-    FieldMode as ADFFieldMode,
-)
+from gojeera.utils.data.fields import BaseField
+from gojeera.utils.data.fields import FieldMode as ADFFieldMode
 from gojeera.utils.markdown.adf_helpers import convert_adf_to_markdown
 from gojeera.widgets.markdown.gojeera_markdown import GojeeraMarkdown
 

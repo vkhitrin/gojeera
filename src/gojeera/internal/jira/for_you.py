@@ -8,13 +8,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 
 from gojeera.internal.jira.controller import APIController
+from gojeera.internal.jira.jql import quote_jql_string
 from gojeera.internal.models.work_items import (
     JiraWorkItem,
     JiraWorkItemSearchResponse,
     PaginatedWorkItemComments,
 )
 from gojeera.internal.store.config import ForYouConfig
-from gojeera.utils.jira.jql import quote_jql_string
 
 ForYouSection = Literal['due', 'updated', 'mentions', 'backlog']
 

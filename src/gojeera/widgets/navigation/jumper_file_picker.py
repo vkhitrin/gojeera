@@ -68,23 +68,17 @@ class ExtendedFileOpen(FileOpen):
             return
 
         if jumper_enabled:
-            try:
-                file_input = self.query_one(Input)
+            file_input = self.query_one_optional(Input)
+            if file_input is not None:
                 set_jump_mode(file_input, 'focus')
-            except Exception:
-                pass
 
-            try:
-                select_button = self.query_one('#select', Button)
+            select_button = self.query_one_optional('#select', Button)
+            if select_button is not None:
                 set_jump_mode(select_button, 'click')
-            except Exception:
-                pass
 
-            try:
-                cancel_button = self.query_one('#cancel', Button)
+            cancel_button = self.query_one_optional('#cancel', Button)
+            if cancel_button is not None:
                 set_jump_mode(cancel_button, 'click')
-            except Exception:
-                pass
 
     async def action_show_overlay(self) -> None:
         try:
@@ -95,10 +89,8 @@ class ExtendedFileOpen(FileOpen):
         if not jumper_enabled:
             return
 
-        try:
-            jumper = self.query_one(ExtendedJumper)
+        jumper = self.query_one_optional(ExtendedJumper)
+        if jumper is not None:
             overlays = jumper.get_overlays()
             if overlays:
                 jumper.show()
-        except Exception:
-            pass

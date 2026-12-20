@@ -1,8 +1,10 @@
+from contextlib import suppress
 from dataclasses import dataclass
 import logging
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.widgets import Label, ProgressBar
 
 logger = logging.getLogger('gojeera')
@@ -191,10 +193,8 @@ class TimeTrackingWidget(Vertical):
         self._refresh_tracking_display()
 
     def _refresh_tracking_display(self) -> None:
-        try:
+        with suppress(NoMatches):
             self._update_labels()
-        except Exception:
-            pass
 
         self._update_progress()
 

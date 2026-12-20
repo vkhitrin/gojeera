@@ -13,7 +13,7 @@ from textual.command import Command, CommandInput, CommandList, CommandPalette
 from textual.widgets import Input, Static
 from textual.widgets.option_list import Option
 
-from gojeera.widgets.layout.sub_palette import (
+from gojeera.widgets.navigation.sub_palette import (
     get_sub_command_palette_launch,
     is_command_palette_notice,
     is_sub_command_palette_hit,

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 
+from textual.css.query import NoMatches
 from textual.widgets import Static
 from textual.widgets._select import SelectCurrent, SelectOverlay
 
@@ -67,11 +69,9 @@ class LazySelect(VimSelect):
             return
         self._current_spinner_text = new_prompt
         self.prompt = new_prompt
-        try:
+        with suppress(NoMatches):
             self.select_current.placeholder = new_prompt
             self.select_current_label.update(new_prompt)
-        except Exception:
-            pass
 
     def _stop_spinner(self) -> None:
         if self._is_loading:
@@ -81,18 +81,14 @@ class LazySelect(VimSelect):
                 self._spinner_timer = None
             self._current_spinner_text = self._original_prompt
             self.prompt = self._original_prompt
-            try:
+            with suppress(NoMatches):
                 self.select_current.placeholder = self._original_prompt
                 if self.value == self.BLANK:
                     self.select_current_label.update(self._original_prompt)
-            except Exception:
-                pass
 
     def set_options(self, options) -> None:
         super().set_options(options)
         if self.expanded:
-            try:
+            with suppress(NoMatches):
                 self.query_one(SelectOverlay).action_first()
-            except Exception:
-                pass
         self._stop_spinner()

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
 from rich.style import Style
 from textual import events
@@ -39,6 +39,13 @@ class SearchResultRow:
     @property
     def work_item_key(self) -> str:
         return self.work_item.key
+
+
+class SearchResultsHost(Protocol):
+    @property
+    def is_loading(self) -> bool: ...
+    def finish_results(self, results_loaded: bool, displayed_count: int | None) -> None: ...
+    def show_result_count(self, count: int) -> None: ...
 
 
 class WorkItemSearchResultsScroll(CardScrollViewMixin, ScrollView):
@@ -202,7 +209,8 @@ __OVERFLOW_SCROLLBAR_CSS__
         ),
     ]
 
-    def __init__(self):
+    def __init__(self, host: SearchResultsHost | None = None):
+        self._results_host = host
         super().__init__(id='work_item_search_results')
 
         self.token_by_page: dict[int, str] = {}
@@ -450,16 +458,8 @@ __OVERFLOW_SCROLLBAR_CSS__
     def _finish_search_state(
         self, *, results_loaded: bool, displayed_count: int | None = None
     ) -> None:
-        from gojeera.widgets.search.work_items_container import WorkItemsContainer
-
-        work_items_container = self.parent.parent if self.parent else None
-        if isinstance(work_items_container, WorkItemsContainer):
-            if work_items_container.results_loaded != results_loaded:
-                work_items_container.results_loaded = results_loaded
-            if displayed_count is not None:
-                if work_items_container.displayed_count != displayed_count:
-                    work_items_container.displayed_count = displayed_count
-            work_items_container.hide_loading()
+        if self._results_host is not None:
+            self._results_host.finish_results(results_loaded, displayed_count)
         unified_search_bar = cast('JiraApp', self.app).unified_search_bar
         if unified_search_bar.search_in_progress:
             unified_search_bar.search_in_progress = False
@@ -630,8 +630,6 @@ __OVERFLOW_SCROLLBAR_CSS__
     async def watch_work_item_search_results(
         self, response: JiraWorkItemSearchResponse | None = None
     ) -> None:
-        from gojeera.widgets.search.work_items_container import WorkItemsContainer
-
         if response is None:
             with self.app.batch_update():
                 self._work_items = []
@@ -665,8 +663,11 @@ __OVERFLOW_SCROLLBAR_CSS__
             self._pending_initial_render = True
             self.call_after_refresh(self._complete_initial_render)
 
-            if self.parent and isinstance(self.parent.parent, WorkItemsContainer):
-                self.parent.parent.displayed_count = len(self._work_items)
+            if self._results_host is not None:
+                self._results_host.show_result_count(len(self._work_items))
+
+    def cancel_page_request(self) -> None:
+        self.pending_page = None
 
     def mark_loaded_work_item(self, work_item_key: str) -> None:
         self.loaded_work_item_key = work_item_key
@@ -707,9 +708,7 @@ __OVERFLOW_SCROLLBAR_CSS__
         self._clear_hovered_index()
 
     def _select_work_item(self, work_item_key: str) -> None:
-        from gojeera.app import JiraApp
-
-        screen = cast(JiraApp, self.app)
+        screen = cast('JiraApp', self.app)
         if (
             screen.current_loaded_work_item_key == work_item_key
             or screen._active_work_item_load_key == work_item_key
@@ -736,9 +735,7 @@ __OVERFLOW_SCROLLBAR_CSS__
             self.notify('No work item selected', severity='warning', title='Search Results')
             return
 
-        from gojeera.app import JiraApp
-
-        screen = cast(JiraApp, self.app)
+        screen = cast('JiraApp', self.app)
         self.run_worker(screen.clone_work_item(self.current_work_item_key))
 
     def action_copy_work_item_key(self) -> None:
@@ -761,12 +758,7 @@ __OVERFLOW_SCROLLBAR_CSS__
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         del parameters
-        from gojeera.widgets.search.work_items_container import WorkItemsContainer
-
-        work_items_container = self.parent.parent if self.parent else None
-        is_loading = isinstance(work_items_container, WorkItemsContainer) and (
-            work_items_container.is_loading
-        )
+        is_loading = self._results_host is not None and self._results_host.is_loading
 
         if is_loading and action in {
             'previous_work_items_page',
@@ -805,9 +797,7 @@ __OVERFLOW_SCROLLBAR_CSS__
 
         self.scroll_to_top(animate=False)
 
-        from gojeera.app import JiraApp
-
-        screen = cast(JiraApp, self.app)
+        screen = cast('JiraApp', self.app)
         screen._start_search_page(
             page_number=requested_page,
             next_page_token=next_page_token,

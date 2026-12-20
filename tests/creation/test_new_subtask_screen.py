@@ -1,0 +1,106 @@
+from gojeera.components.screens.editing.create_work_item_screen import AddWorkItemScreen
+from tests.support.test_helpers import focus_work_item_tab, wait_until, with_snapshot_assertion
+
+
+async def open_add_subtask_screen(pilot):
+    """Navigate to work item and open Add Work Item screen as a subtask."""
+    await focus_work_item_tab(pilot, work_item_key='ENG-4', right_presses=2)
+
+    # Trigger new subtask action (ctrl+n when Subtasks tab is active)
+    await pilot.press('ctrl+n')  # Open Add Work Item screen as subtask
+
+    # Wait for the AddWorkItemScreen to fully load
+
+    screen = pilot.app.screen
+    assert isinstance(screen, AddWorkItemScreen), f'Expected AddWorkItemScreen, got {type(screen)}'
+
+    await wait_until(
+        lambda: (
+            screen._parent_work_item_key == 'ENG-4'
+            and screen.work_item_type_selector.value == '10002'
+            and screen._metadata_loaded_for == ('ENG', '10002')
+            and screen._loading_metadata_for is None
+            and not screen.dynamic_fields_container.loading
+            and screen.reporter_selector.value == '555000:11111111-1111-1111-1111-111111111111'
+        ),
+        timeout=5.0,
+    )
+    await pilot.pause()
+
+    # Verify parent work item key is set
+    assert screen._parent_work_item_key == 'ENG-4', (
+        f'Expected parent work item key to be ENG-4, got {screen._parent_work_item_key}'
+    )
+
+    # Verify that issue type was auto-selected to Sub-task (ID 10002)
+    work_item_type_value = screen.work_item_type_selector.value
+    assert work_item_type_value == '10002', (
+        f'Expected Sub-task issue type (10002) to be auto-selected, '
+        f'got {work_item_type_value}. '
+        f'Types fetched for project: {screen._types_fetched_for_project}'
+    )
+
+    # Verify reporter was auto-selected to the current user
+    reporter_value = screen.reporter_selector.value
+    assert reporter_value == '555000:11111111-1111-1111-1111-111111111111', (
+        f'Expected reporter to be auto-selected to test user account ID, got {reporter_value}'
+    )
+
+    # Verify Save button is disabled (no summary yet)
+    assert screen.save_button.disabled, (
+        'Expected Save button to be disabled initially (missing summary)'
+    )
+
+
+async def fill_required_fields_and_verify_save_enabled(pilot):
+    """Fill required fields and verify Save button becomes enabled."""
+    await open_add_subtask_screen(pilot)
+
+    screen = pilot.app.screen
+    assert isinstance(screen, AddWorkItemScreen), f'Expected AddWorkItemScreen, got {type(screen)}'
+
+    # Verify Save button starts as disabled
+    assert screen.save_button.disabled, 'Expected Save button to be disabled before filling summary'
+
+    # Fill in the summary field (the only remaining required field)
+    summary_field = screen.summary_field
+    summary_field.focus()
+    await pilot.pause()
+
+    # Type a summary
+    await pilot.press(*'Test subtask summary')
+    await pilot.pause()
+
+    # Blur the field to trigger validation
+    await pilot.press('tab')
+    await pilot.pause()
+
+    # Verify Save button is now enabled
+    assert not screen.save_button.disabled, (
+        f'Expected Save button to be enabled after filling summary. '
+        f'Summary value: "{screen.summary_field.value}"'
+    )
+
+
+class TestNewSubtaskScreen:
+    """Snapshot tests to verify AddWorkItemScreen appearance when creating subtasks."""
+
+    @with_snapshot_assertion(open_add_subtask_screen)
+    def test_new_subtask_screen_initial_state(self):
+        """Snapshot: Add Work Item screen opened from Subtasks tab (creating a subtask).
+
+        Verifies:
+        - Parent work item key is set
+        - Issue type is auto-selected to Sub-task
+        - Reporter is auto-selected to current user
+        - Save button is disabled (no summary yet)
+        """
+
+    @with_snapshot_assertion(fill_required_fields_and_verify_save_enabled)
+    def test_new_subtask_screen_with_filled_fields(self):
+        """Snapshot: Add Work Item screen with all required fields filled.
+
+        Verifies:
+        - Required fields (project, issue type, reporter, summary) are filled
+        - Save button becomes enabled after filling summary
+        """

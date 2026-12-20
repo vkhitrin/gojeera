@@ -9,9 +9,7 @@ from gojeera.utils.data.fields import (
     require_create_mode,
     require_update_mode,
 )
-from gojeera.utils.data.fields import (
-    FieldMode as NumericFieldMode,
-)
+from gojeera.utils.data.fields import FieldMode as NumericFieldMode
 from gojeera.widgets.inputs.extended_input import ExtendedInput, allow_digit_only_key_input
 
 

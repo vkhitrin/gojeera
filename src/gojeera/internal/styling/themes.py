@@ -8,8 +8,8 @@ from pydantic import TypeAdapter
 from textual.theme import Theme
 import yaml
 
-from gojeera.internal.store.files import list_yaml_files, load_yaml_file
-from gojeera.utils.system.logging_utils import build_log_extra
+from gojeera.internal.files import list_yaml_files, load_yaml_file
+from gojeera.internal.logging_utils import build_log_extra
 
 logger = logging.getLogger('gojeera')
 THEME_ADAPTER = TypeAdapter(Theme)

@@ -12,11 +12,11 @@ from textual.scroll_view import ScrollView
 from textual.strip import Strip
 
 from gojeera.internal.models.work_items import JiraWorkItem
-from gojeera.utils.ui.scroll_geometry import (
+from gojeera.widgets.layout.card_scroll_view_mixin import CardScrollViewMixin
+from gojeera.widgets.layout.scroll_geometry import (
     build_scrollbar_aware_layout,
     wrap_text_cell_aware,
 )
-from gojeera.widgets.layout.card_scroll_view_mixin import CardScrollViewMixin
 
 
 @dataclass(slots=True)

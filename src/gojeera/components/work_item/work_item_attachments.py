@@ -73,7 +73,7 @@ class WorkItemAttachmentsWidget(TableTabWidget):
         super().watch_is_loading(loading)
 
     async def action_add_attachment(self) -> None:
-        from gojeera.components.screens.new_attachment_screen import AddAttachmentScreen
+        from gojeera.components.screens.attachments.new_attachment_screen import AddAttachmentScreen
 
         if self.work_item_key:
             await self.app.push_screen(
@@ -173,7 +173,9 @@ class WorkItemAttachmentsWidget(TableTabWidget):
                 app.open_url(url)
 
     async def action_download_attachment(self) -> None:
-        from gojeera.components.screens.save_attachment_screen import SaveAttachmentScreen
+        from gojeera.components.screens.attachments.save_attachment_screen import (
+            SaveAttachmentScreen,
+        )
 
         attachment = self.selected_attachment
         if not attachment or not attachment.id or not attachment.filename:

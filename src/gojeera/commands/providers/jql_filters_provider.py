@@ -9,7 +9,7 @@ from textual.command import DiscoveryHit, Hit, Hits, Provider
 from gojeera.internal.models.jira import JiraFilterDict
 from gojeera.internal.store.cache import get_cache
 from gojeera.internal.store.config import CONFIGURATION
-from gojeera.widgets.layout.sub_palette import (
+from gojeera.widgets.navigation.sub_palette import (
     mark_command_palette_notice,
     mark_sub_command_palette_hit,
 )

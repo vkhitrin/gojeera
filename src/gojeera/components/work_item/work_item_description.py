@@ -186,15 +186,14 @@ class WorkItemInfoContainer(Container, can_focus=False):
         self._call_coordinated_loading()
 
     def _call_coordinated_loading(self) -> None:
-        try:
-            hide_loading = getattr(self.app, '_try_hide_loading_coordinated', None)
-            if callable(hide_loading):
-                hide_loading()
-        except Exception:
-            pass
+        hide_loading = getattr(self.app, '_try_hide_loading_coordinated', None)
+        if callable(hide_loading):
+            hide_loading()
 
     async def action_edit_work_item_info(self) -> None:
-        from gojeera.components.screens.edit_work_item_info_screen import EditWorkItemInfoScreen
+        from gojeera.components.screens.editing.edit_work_item_info_screen import (
+            EditWorkItemInfoScreen,
+        )
 
         current_work_item = self.work_item
 
@@ -210,7 +209,6 @@ class WorkItemInfoContainer(Container, can_focus=False):
         self,
         work_item: JiraWorkItem,
         updates: dict,
-        screen: 'JiraApp',
     ) -> None:
         if 'summary' in updates:
             work_item.summary = str(updates.get('summary') or '').strip()
@@ -222,7 +220,7 @@ class WorkItemInfoContainer(Container, can_focus=False):
         self.header_summary_widget.update(work_item.summary)
         await self._setup_work_item_description(work_item)
 
-        await screen.search_results_list.update_work_item_in_list(work_item)
+        await cast('JiraApp', self.app).search_results_list.update_work_item_in_list(work_item)
 
     async def handle_edit_work_item_info(self, updates: dict | None) -> None:
         if not updates:
@@ -233,7 +231,6 @@ class WorkItemInfoContainer(Container, can_focus=False):
             return
 
         application = cast('JiraApp', self.app)
-        screen = cast('JiraApp', self.app)
 
         try:
             response: APIControllerResponse = await application.api.update_work_item(
@@ -246,7 +243,7 @@ class WorkItemInfoContainer(Container, can_focus=False):
                     title=current_work_item.key,
                     message='Updated successfully',
                 )
-                await self._apply_updated_work_item_info(current_work_item, updates, screen)
+                await self._apply_updated_work_item_info(current_work_item, updates)
             else:
                 application.logger.error(
                     'Failed to update the work item',

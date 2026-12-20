@@ -1,7 +1,7 @@
 from itertools import zip_longest
 import logging
 from types import MethodType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -123,7 +123,6 @@ class ExtendedTabbedContent(TabbedContent):
     def __init__(self, *titles: str, external_content: bool = False, **kwargs) -> None:
         super().__init__(*titles, **kwargs)
         self.external_content = external_content
-        self._external_information_panel = None
         self._tab_base_labels: dict[str, str] = {}
 
     def compose(self) -> ComposeResult:
@@ -161,20 +160,6 @@ class ExtendedTabbedContent(TabbedContent):
     @property
     def tabs_widget(self) -> ContentTabs:
         return self.query_one(ContentTabs)
-
-    @property
-    def information_panel(self):
-        from gojeera.components.work_item.work_item_information import WorkItemInformation
-
-        if self._external_information_panel is None:
-            self._external_information_panel = self.screen.query_one(WorkItemInformation)
-        return self._external_information_panel
-
-    @property
-    def work_item_fields_widget(self):
-        from gojeera.components.work_item.work_item_fields import WorkItemFields
-
-        return self.screen.query_one(WorkItemFields)
 
     @property
     def tab_count(self) -> int:
@@ -232,12 +217,9 @@ class ExtendedTabbedContent(TabbedContent):
         if not self.external_content:
             return
 
-        try:
-            active_pane_id = self.information_panel.pane_id_for_tab(active)
-            if self.information_panel.content_switcher.current != active_pane_id:
-                self.information_panel.set_active_tab(active)
-        except Exception:
-            pass
+        panel = cast('JiraApp', self.app).mounted_information_panel
+        if panel is not None and panel.content_switcher.current != panel.pane_id_for_tab(active):
+            panel.set_active_tab(active)
 
     def _watch_active(self, active: str) -> None:
         super()._watch_active(active)
@@ -267,10 +249,8 @@ class ExtendedTabbedContent(TabbedContent):
         if action == 'add_comment':
             if self.active != 'tab-comments':
                 return False
-            from gojeera.components.work_item.work_item_comments import WorkItemCommentsWidget
-
             try:
-                comments_widget = self.screen.query_one(WorkItemCommentsWidget)
+                comments_widget = cast('JiraApp', self.app).work_item_comments_widget
             except NoMatches:
                 return False
             return comments_widget.can_add_comment
@@ -278,82 +258,39 @@ class ExtendedTabbedContent(TabbedContent):
 
     async def action_edit_work_item_info(self) -> None:
         if self.active == 'tab-description':
-            from gojeera.components.work_item.work_item_description import WorkItemInfoContainer
-
-            info_container = self.screen.query_one(WorkItemInfoContainer)
+            info_container = cast('JiraApp', self.app).work_item_info_container
             await info_container.action_edit_work_item_info()
 
     async def action_add_attachment(self) -> None:
         if self.active == 'tab-attachments':
-            from gojeera.components.work_item.work_item_attachments import WorkItemAttachmentsWidget
-
-            attachments_widget = self.screen.query_one(WorkItemAttachmentsWidget)
+            attachments_widget = cast('JiraApp', self.app).work_item_attachments_widget
             await attachments_widget.action_add_attachment()
 
     async def action_create_work_item_subtask(self) -> None:
         if self.active == 'tab-subtasks':
-            from typing import cast
-
-            from gojeera.components.screens.create_work_item_screen import AddWorkItemScreen
-
-            screen = cast('JiraApp', self.app)
-
-            project_key = None
-            if (
-                screen.work_item_info_container.work_item
-                and screen.work_item_info_container.work_item.project
-            ):
-                project_key = screen.work_item_info_container.work_item.project.key
-
-            from gojeera.app import JiraApp
-
-            app = cast(JiraApp, self.app)
-            reporter_account_id = (
-                app.atlassian_context.user_info.account_id
-                if app.atlassian_context.user_info
-                else None
-            )
-
-            await self.app.push_screen(
-                AddWorkItemScreen(
-                    project_key=project_key,
-                    reporter_account_id=reporter_account_id,
-                    parent_work_item=screen.work_item_info_container.work_item,
-                ),
-                callback=screen.create_work_item,
-            )
+            await cast('JiraApp', self.app).action_create_work_item_subtask()
 
     async def action_link_work_item(self) -> None:
         if self.active == 'tab-related':
-            from gojeera.components.work_item.work_item_related_work_items import (
-                RelatedWorkItemsWidget,
-            )
-
-            links_widget = self.screen.query_one(RelatedWorkItemsWidget)
+            links_widget = cast('JiraApp', self.app).related_work_items_widget
             await links_widget.action_link_work_item()
 
     async def action_add_remote_link(self) -> None:
         if self.active == 'tab-links':
-            from gojeera.components.work_item.work_item_web_links import WorkItemRemoteLinksWidget
-
-            remote_links_widget = self.screen.query_one(WorkItemRemoteLinksWidget)
+            remote_links_widget = cast('JiraApp', self.app).work_item_remote_links_widget
             await remote_links_widget.action_add_remote_link()
 
     def action_add_comment(self) -> None:
         if self.active == 'tab-comments':
-            from gojeera.components.work_item.work_item_comments import WorkItemCommentsWidget
-
-            comments_widget = self.screen.query_one(WorkItemCommentsWidget)
+            comments_widget = cast('JiraApp', self.app).work_item_comments_widget
             comments_widget.action_add_comment()
 
     def _active_focus_pane(self):
         active_pane = self.get_pane(self.active)
         if not self.external_content:
             return active_pane
-        try:
-            return self.information_panel.get_active_pane()
-        except Exception:
-            return active_pane
+        panel = cast('JiraApp', self.app).mounted_information_panel
+        return panel.get_active_pane() if panel is not None else active_pane
 
     def focus_active_content_or_tabs(self) -> None:
         """Focus visible content after a keyboard-driven tab change."""

@@ -4,12 +4,14 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Callable
 from time import monotonic
-from typing import TYPE_CHECKING
+from typing import Protocol
 
-from gojeera.internal.jira.controller import APIControllerResponse
+from gojeera.internal.jira.controller import APIController, APIControllerResponse
 
-if TYPE_CHECKING:
-    from gojeera.app import JiraApp
+
+class PermissionHost(Protocol):
+    @property
+    def api(self) -> APIController: ...
 
 
 ADD_COMMENTS_PERMISSION = 'ADD_COMMENTS'
@@ -33,7 +35,7 @@ class WorkItemPermissionCache:
     def __init__(
         self,
         *,
-        app_getter: Callable[[], JiraApp],
+        app_getter: Callable[[], PermissionHost],
         on_loaded: Callable[[str, tuple[str, ...], APIControllerResponse | None], None]
         | None = None,
     ) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast
 
@@ -11,11 +12,11 @@ from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import Button, Input, Select, TextArea
 
-from gojeera.commands.binding_provider import build_toggle_footer_binding
 from gojeera.internal.store.config import CONFIGURATION
 from gojeera.utils.ui.focus import focus_first_available
+from gojeera.widgets.layout.work_item_footer_details import WorkItemFooterDetails
+from gojeera.widgets.navigation.binding_provider import build_toggle_footer_binding
 from gojeera.widgets.navigation.extended_jumper import ExtendedJumper, set_jump_mode
-from gojeera.widgets.work_item.work_item_footer_details import WorkItemFooterDetails
 
 if TYPE_CHECKING:
     from gojeera.app import JiraApp
@@ -127,12 +128,7 @@ class ExtendedModalScreen(ModalScreen[T], Generic[T]):
             self.dismiss()
             return
 
-        from gojeera.components.screens.confirmation_screen import ConfirmationScreen
-
-        self.app.push_screen(
-            ConfirmationScreen('Discard unsaved changes and close this screen?'),
-            self._handle_dirty_dismiss_confirmation,
-        )
+        cast('JiraApp', self.app).confirm_discard(self._handle_dirty_dismiss_confirmation)
 
     def _handle_dirty_dismiss_confirmation(self, should_close: bool | None = None) -> None:
         if should_close:
@@ -167,12 +163,10 @@ class ExtendedModalScreen(ModalScreen[T], Generic[T]):
         self.dirty = any(self._widget_is_dirty(widget) for widget in self._dirty_tracked_widgets)
 
     def _widget_is_dirty(self, widget: Widget) -> bool:
-        try:
+        with suppress(NoMatches):
             value_has_changed = getattr(widget, 'value_has_changed', None)
             if isinstance(value_has_changed, bool):
                 return value_has_changed
-        except Exception:
-            pass
 
         current_value = self._dirty_widget_value(widget)
         if current_value is None:

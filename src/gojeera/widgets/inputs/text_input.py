@@ -6,9 +6,7 @@ from gojeera.utils.data.fields import (
     require_update_mode,
     update_value_or_unset,
 )
-from gojeera.utils.data.fields import (
-    FieldMode as TextFieldMode,
-)
+from gojeera.utils.data.fields import FieldMode as TextFieldMode
 from gojeera.widgets.inputs.extended_input import ExtendedInput
 
 

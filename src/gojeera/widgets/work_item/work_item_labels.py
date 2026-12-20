@@ -6,14 +6,9 @@ from textual.timer import Timer
 from textual.widgets import Input
 from textual.worker import Worker
 
-from gojeera.utils.data.fields import (
-    FieldMode as LabelsFieldMode,
-)
-from gojeera.utils.data.fields import (
-    require_create_mode,
-    require_update_mode,
-)
-from gojeera.utils.ui.delayed_lookup import cancel_delayed_lookup, schedule_delayed_lookup
+from gojeera.utils.data.fields import FieldMode as LabelsFieldMode
+from gojeera.utils.data.fields import require_create_mode, require_update_mode
+from gojeera.widgets.selection.delayed_lookup import cancel_delayed_lookup, schedule_delayed_lookup
 from gojeera.widgets.selection.multi_select import MultiSelect
 
 if TYPE_CHECKING:

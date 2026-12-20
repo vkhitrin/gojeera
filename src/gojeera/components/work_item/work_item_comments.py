@@ -287,7 +287,7 @@ class CommentContainer(Vertical, can_focus=False):
         )
 
     async def action_edit_comment(self) -> None:
-        from gojeera.components.screens.comment_screen import CommentScreen
+        from gojeera.components.screens.editing.comment_screen import CommentScreen
 
         if not self._can_modify_comment('edit'):
             return
@@ -716,7 +716,7 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
         application.load_more_work_item_comments(self.work_item_key)
 
     async def _open_add_comment_screen_if_permitted(self, work_item_key: str) -> None:
-        from gojeera.components.screens.comment_screen import CommentScreen
+        from gojeera.components.screens.editing.comment_screen import CommentScreen
 
         permission_response = await self._get_add_comment_permission(work_item_key)
         if permission_response is not None and not permission_response.success:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from gojeera.commands.providers.action_command_provider import ActionCommandProvider
 from gojeera.components.work_item.work_item_fields import WorkItemFields
-from gojeera.utils.data.fields import supports_parent_work_item
+from gojeera.internal.jira.fields import supports_parent_work_item
 
 
 class WorkItemCommandProvider(ActionCommandProvider):

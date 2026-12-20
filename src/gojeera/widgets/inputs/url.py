@@ -9,9 +9,7 @@ from gojeera.utils.data.fields import (
     require_create_mode,
     require_update_mode,
 )
-from gojeera.utils.data.fields import (
-    FieldMode as URLFieldMode,
-)
+from gojeera.utils.data.fields import FieldMode as URLFieldMode
 
 
 class URL(Input, BaseField, BaseUpdateField):

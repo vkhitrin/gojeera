@@ -2,6 +2,12 @@ from datetime import date
 import logging
 from typing import Any
 
+from gojeera.internal.jira.fields import (
+    get_additional_fields_values,
+    get_custom_fields_values,
+    get_sprint_field_id_from_editmeta,
+)
+from gojeera.internal.models.dates import parse_jira_datetime
 from gojeera.internal.models.jira import (
     Attachment,
     JiraProject,
@@ -19,13 +25,7 @@ from gojeera.internal.models.work_items import (
     RelatedJiraWorkItem,
     WorkItemComment,
 )
-from gojeera.utils.data.fields import (
-    get_additional_fields_values,
-    get_custom_fields_values,
-    get_sprint_field_id_from_editmeta,
-)
 from gojeera.utils.data.mappings import get_nested
-from gojeera.utils.jira.dates import parse_jira_datetime
 
 _KNOWN_WORK_ITEM_FIELDS = frozenset(field.value for field in JiraWorkItemGenericFields)
 

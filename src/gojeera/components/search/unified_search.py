@@ -13,10 +13,10 @@ from textual.reactive import reactive
 from textual.widgets import Button, Input, Select
 from textual.worker import Worker, WorkerCancelled, get_current_worker
 
+from gojeera.internal.jira.jql import text_search_jql
 from gojeera.internal.models.jira import JiraFilterDict
 from gojeera.internal.store.cache import get_cache, run_cache_io
 from gojeera.internal.store.config import CONFIGURATION
-from gojeera.utils.jira.jql import text_search_jql
 from gojeera.utils.jira.urls import extract_work_item_key
 from gojeera.widgets.inputs.extended_input import ExtendedInput
 from gojeera.widgets.navigation.extended_jumper import set_jump_mode
@@ -543,7 +543,7 @@ class UnifiedSearchBar(Container):
 
             remote_filters = cast(
                 'list[JiraFilterDict]',
-                await self.api.client.fetch_user_filters(
+                await self.api.fetch_user_filters(
                     account_id=account_id,
                     starred_only=starred_only,
                     max_results=50,

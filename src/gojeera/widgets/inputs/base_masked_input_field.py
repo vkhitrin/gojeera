@@ -11,9 +11,7 @@ from gojeera.utils.data.fields import (
     configure_compact_field_for_mode,
     update_value_or_unset,
 )
-from gojeera.utils.data.fields import (
-    FieldMode as MaskedFieldMode,
-)
+from gojeera.utils.data.fields import FieldMode as MaskedFieldMode
 from gojeera.widgets.inputs.masked_input_utils import (
     allow_empty_masked_input_validation,
     update_field_value_has_changed,

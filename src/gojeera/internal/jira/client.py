@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast
 sys.modules['httpx._main'] = cast(Any, None)
 import httpx
 
+from gojeera.internal.logging_utils import build_log_extra
 from gojeera.internal.models.exceptions import (
     AuthorizationException,
     PermissionException,
@@ -19,7 +20,6 @@ from gojeera.internal.models.exceptions import (
     ServiceInvalidResponseException,
     ServiceUnavailableException,
 )
-from gojeera.utils.system.logging_utils import build_log_extra
 
 if TYPE_CHECKING:
     from gojeera.internal.store.config import ApplicationConfiguration

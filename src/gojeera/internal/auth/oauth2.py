@@ -11,11 +11,10 @@ import webbrowser
 
 import httpx
 
-from gojeera.internal.auth.profiles import (
-    ATLASSIAN_OAUTH2_AUTHORIZATION_URL,
-    ATLASSIAN_OAUTH2_REDIRECT_URI,
-    ATLASSIAN_OAUTH2_TOKEN_URL,
-)
+ATLASSIAN_OAUTH2_AUTHORIZATION_URL = 'https://auth.atlassian.com/authorize'
+ATLASSIAN_OAUTH2_TOKEN_URL = 'https://auth.atlassian.com/oauth/token'  # nosec B105
+ATLASSIAN_OAUTH2_REDIRECT_URI = 'http://127.0.0.1:49152/callback'
+
 
 ATLASSIAN_OAUTH2_AUDIENCE = 'api.atlassian.com'
 ATLASSIAN_ACCESSIBLE_RESOURCES_URL = 'https://api.atlassian.com/oauth/token/accessible-resources'

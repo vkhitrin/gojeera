@@ -86,7 +86,7 @@ class WorkItemRemoteLinksWidget(TableTabWidget):
         return None
 
     async def action_add_remote_link(self) -> None:
-        from gojeera.components.screens.web_link_screen import RemoteLinkScreen
+        from gojeera.components.screens.editing.web_link_screen import RemoteLinkScreen
 
         if self.work_item_key:
             await self.app.push_screen(RemoteLinkScreen(self.work_item_key), callback=self.add_link)
@@ -154,7 +154,7 @@ class WorkItemRemoteLinksWidget(TableTabWidget):
             self.app.open_url(selected.url)
 
     async def action_edit_remote_link(self) -> None:
-        from gojeera.components.screens.web_link_screen import RemoteLinkScreen
+        from gojeera.components.screens.editing.web_link_screen import RemoteLinkScreen
 
         selected = self.selected_link
         if selected is None:

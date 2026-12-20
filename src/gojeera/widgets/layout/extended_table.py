@@ -28,7 +28,8 @@ class ExtendedTable(DataTable):
     class NearEnd(Message):
         @property
         def control(self) -> ExtendedTable:
-            assert isinstance(self._sender, ExtendedTable)
+            if not isinstance(self._sender, ExtendedTable):
+                raise TypeError('NearEnd must be sent by an ExtendedTable')
             return self._sender
 
     BINDINGS = [

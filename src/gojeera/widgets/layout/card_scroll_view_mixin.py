@@ -7,13 +7,13 @@ from textual.geometry import Region, Size
 from textual.scroll_view import ScrollView
 from textual.strip import Strip
 
-from gojeera.utils.ui.card_scroll import (
+from gojeera.widgets.layout.card_scroll import (
     make_blank_card_strip,
     make_card_content_strip,
     row_index_at_y,
     scroll_to_row,
 )
-from gojeera.utils.ui.scroll_geometry import (
+from gojeera.widgets.layout.scroll_geometry import (
     build_scrollbar_aware_layout,
     container_height_for_scroll_view,
     render_width_for_scroll_view,

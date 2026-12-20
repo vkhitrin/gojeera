@@ -305,7 +305,7 @@ class ApplicationCache:
             if cache_type == 'remote_filters':
                 return self._get_remote_filters(identifier) or []
             if cache_type == 'fields':
-                return self._get_fields() or []
+                return self._get_fields()
             if cache_type in {'server_info', 'global_settings'}:
                 return self._get_startup_metadata(cache_type)
             if cache_type == 'projects_with_releases':
@@ -427,8 +427,7 @@ class ApplicationCache:
         self._set('fields', fields, ttl_seconds=ttl_seconds)
 
     def get_server_info(self, *, allow_stale: bool = False) -> JiraServerInfo | None:
-        payload = self._get('server_info', allow_stale=allow_stale)
-        return JiraServerInfo(**payload) if payload is not None else None
+        return self._get('server_info', allow_stale=allow_stale)
 
     def set_server_info(
         self,
@@ -438,16 +437,7 @@ class ApplicationCache:
         self._set('server_info', server_info.as_json(), ttl_seconds=ttl_seconds)
 
     def get_global_settings(self, *, allow_stale: bool = False) -> JiraGlobalSettings | None:
-        payload = self._get('global_settings', allow_stale=allow_stale)
-        if payload is None:
-            return None
-        time_tracking_payload = payload.get('time_tracking_configuration')
-        payload['time_tracking_configuration'] = (
-            JiraTimeTrackingConfiguration(**time_tracking_payload)
-            if time_tracking_payload is not None
-            else None
-        )
-        return JiraGlobalSettings(**payload)
+        return self._get('global_settings', allow_stale=allow_stale)
 
     def set_global_settings(
         self,
@@ -1518,16 +1508,29 @@ class ApplicationCache:
             """,
             (self._profile_key,),
         ).fetchall()
-        return [
-            JiraField(
-                id=row[0],
-                key=row[1],
-                name=row[2],
-                description=row[3],
-                schema=json.loads(row[4] or '{}'),
-            )
-            for row in rows
-        ] or None
+        fields = []
+        try:
+            for field_id, key, name, description, raw_schema in rows:
+                schema = json.loads(raw_schema)
+                if not isinstance(schema, dict):
+                    raise TypeError('Expected a field schema object')
+                fields.append(
+                    JiraField(
+                        id=field_id, key=key, name=name, description=description, schema=schema
+                    )
+                )
+        except (TypeError, ValueError):
+            # A partial list must never look like a complete field catalogue.
+            self._invalidate_metadata('fields')
+            return None
+        return fields
+
+    def _invalidate_metadata(self, cache_type: str) -> None:
+        self._delete_cache_scope(cache_type, '')
+        self._connection.execute(
+            "DELETE FROM sync_log WHERE profile_key = ? AND cache_type = ? AND scope = ''",
+            (self._profile_key, cache_type),
+        )
 
     def _set_fields(self, fields: list[JiraField]) -> None:
         self._connection.execute('DELETE FROM fields WHERE profile_key = ?', (self._profile_key,))
@@ -1549,7 +1552,7 @@ class ApplicationCache:
             ],
         )
 
-    def _get_startup_metadata(self, cache_type: str) -> dict[str, Any] | None:
+    def _get_startup_metadata(self, cache_type: str) -> JiraServerInfo | JiraGlobalSettings | None:
         row = self._connection.execute(
             """
             SELECT payload_json
@@ -1558,7 +1561,21 @@ class ApplicationCache:
             """,
             (self._profile_key, cache_type),
         ).fetchone()
-        return json.loads(row[0]) if row is not None else None
+        if row is None:
+            return None
+        try:
+            payload = json.loads(row[0])
+            if cache_type == 'server_info':
+                return JiraServerInfo(**payload)
+            if not isinstance(payload, dict):
+                raise TypeError('Expected a settings object')
+            tracking = payload.get('time_tracking_configuration')
+            if tracking is not None:
+                payload['time_tracking_configuration'] = JiraTimeTrackingConfiguration(**tracking)
+            return JiraGlobalSettings(**payload)
+        except (TypeError, ValueError):
+            self._invalidate_metadata(cache_type)
+            return None
 
     def _set_startup_metadata(self, cache_type: str, payload: dict[str, Any]) -> None:
         self._connection.execute(
@@ -1575,7 +1592,9 @@ class ApplicationCache:
         with self._lock, self._connection:
             for table_name in PROFILE_CACHE_TABLES:
                 self._connection.execute(
-                    f'DELETE FROM {table_name} WHERE profile_key = ?', (self._profile_key,)
+                    # Table names come from PROFILE_CACHE_TABLES. Only the bound profile varies.
+                    f'DELETE FROM {table_name} WHERE profile_key = ?',  # nosec B608
+                    (self._profile_key,),
                 )
             self.invalidate_profile()
 

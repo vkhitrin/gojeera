@@ -6,14 +6,13 @@ import os
 
 import httpx
 
-from gojeera.internal.auth.oauth2 import OAuth2TokenResponse, refresh_atlassian_oauth2_token
-from gojeera.internal.auth.profiles import (
+from gojeera.internal.auth.oauth2 import (
     ATLASSIAN_OAUTH2_TOKEN_URL,
-    AuthProfile,
-    BasicAuthProfile,
-    OAuth2AuthProfile,
+    OAuth2TokenResponse,
+    refresh_atlassian_oauth2_token,
 )
-from gojeera.internal.store.secret import (
+from gojeera.internal.auth.profiles import AuthProfile, BasicAuthProfile, OAuth2AuthProfile
+from gojeera.internal.auth.secret import (
     get_jira_api_token,
     get_jira_oauth2_client_id,
     get_jira_oauth2_client_secret,

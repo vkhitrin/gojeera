@@ -26,10 +26,12 @@ from pydantic_settings import (
 )
 from textual.theme import Theme
 
-from gojeera.internal.auth.profiles import (
+from gojeera.internal.auth.oauth2 import (
     ATLASSIAN_OAUTH2_AUTHORIZATION_URL,
     ATLASSIAN_OAUTH2_REDIRECT_URI,
     ATLASSIAN_OAUTH2_TOKEN_URL,
+)
+from gojeera.internal.auth.profiles import (
     AuthProfile,
     BasicAuthProfile,
     OAuth2AuthProfile,
@@ -37,10 +39,10 @@ from gojeera.internal.auth.profiles import (
     normalize_profiles,
     resolve_current_profile,
 )
+from gojeera.internal.auth.secret import SecretStoreError
 from gojeera.internal.auth.service import AuthService
+from gojeera.internal.files import get_config_file
 from gojeera.internal.models.jira import JiraFilter, JiraFilterDict
-from gojeera.internal.store.files import get_config_file
-from gojeera.internal.store.secret import SecretStoreError
 from gojeera.internal.styling.themes import find_unexpected_theme_field
 
 AUTH_SERVICE = AuthService()
@@ -432,11 +434,22 @@ class JiraConfig(BaseSettings):
     )
 
 
+class UnknownProfileError(ValueError):
+    """The requested startup profile is absent from the configuration."""
+
+
 class ApplicationConfiguration(BaseSettings):
     """The configuration for the gojeera application and CLI tool."""
 
     jira: JiraConfig = Field(default_factory=JiraConfig)
     """Jira API connection configuration."""
+
+    def apply_startup_options(self, profile: str | None, search_on_startup: bool) -> None:
+        if profile is not None:
+            if profile not in self.jira.profiles:
+                raise UnknownProfileError(f'Authentication profile not found: {profile}')
+            self.jira.activate_profile(profile)
+        self.search_on_startup = search_on_startup
 
     @field_validator('jira', mode='before')
     @classmethod

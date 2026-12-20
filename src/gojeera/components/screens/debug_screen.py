@@ -175,7 +175,6 @@ class DebugInfoScreen(ExtendedModalScreen[None]):
 
     async def _populate_application_section(self) -> None:
         app = cast('JiraApp', self.app)
-        main_screen = self._get_main_screen()
         jira_config = app.config.jira
 
         app_state: dict[str, object] = {
@@ -186,24 +185,23 @@ class DebugInfoScreen(ExtendedModalScreen[None]):
             'screen_count': len(app.screen_stack),
         }
 
-        if main_screen is not None:
-            current_search_data = main_screen.unified_search_bar.get_search_data()
-            active_search_data = main_screen._active_search_data
-            executed_query = self._build_executed_query(main_screen, active_search_data)
+        current_search_data = app.unified_search_bar.get_search_data()
+        active_search_data = app._active_search_data
+        executed_query = self._build_executed_query(active_search_data)
 
-            app_state.update(
-                {
-                    'current_loaded_work_item_key': main_screen.current_loaded_work_item_key,
-                    'search_request_in_progress': main_screen.is_search_request_in_progress,
-                    'active_information_tab': main_screen.tabs.active,
-                    'search_results_page': main_screen.search_results_list.page,
-                    'search_results_total_pages': main_screen.search_results_list.total_pages,
-                    'search_results_pending_page': main_screen.search_results_list.pending_page,
-                    'current_search_data': current_search_data,
-                    'active_search_data': active_search_data,
-                    'executed_query': executed_query,
-                }
-            )
+        app_state.update(
+            {
+                'current_loaded_work_item_key': app.current_loaded_work_item_key,
+                'search_request_in_progress': app.is_search_request_in_progress,
+                'active_information_tab': app.tabs.active,
+                'search_results_page': app.search_results_list.page,
+                'search_results_total_pages': app.search_results_list.total_pages,
+                'search_results_pending_page': app.search_results_list.pending_page,
+                'current_search_data': current_search_data,
+                'active_search_data': active_search_data,
+                'executed_query': executed_query,
+            }
+        )
 
         yaml_output = yaml.dump(
             app_state,
@@ -214,10 +212,8 @@ class DebugInfoScreen(ExtendedModalScreen[None]):
 
         self.application_content.update(yaml_output.rstrip())
 
-    def _get_main_screen(self) -> JiraApp | None:
-        return cast('JiraApp', self.app)
-
-    def _build_executed_query(self, main_screen: JiraApp, search_data: dict | None) -> str | None:
+    def _build_executed_query(self, search_data: dict | None) -> str | None:
+        main_screen = cast('JiraApp', self.app)
         if not search_data:
             return None
 

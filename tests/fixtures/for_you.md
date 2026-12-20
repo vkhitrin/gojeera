@@ -1,7 +1,7 @@
 # For You fixtures
 
 The `jira_for_you_*.json` files are synthetic Jira REST v3 responses used by
-`tests/test_for_you_snapshots.py` and `tests/test_for_you_fixtures.py`.
+`tests/for_you/test_for_you_snapshots.py` and `tests/for_you/test_for_you_fixtures.py`.
 
 - `jira_for_you_due.json`: overdue, due-today, and upcoming items.
 - `jira_for_you_updated.json`: recently updated items, including completed work.
@@ -27,11 +27,11 @@ is needed. Updating that baseline also updates the documentation screenshot.
 The maintainer must generate and review the SVG baselines:
 
 ```sh
-uv run pytest -n auto tests/test_for_you_snapshots.py --snapshot-update
+uv run pytest -n auto tests/for_you/test_for_you_snapshots.py --snapshot-update
 ```
 
 Fixture behavior can be checked without executing any snapshot tests:
 
 ```sh
-uv run pytest -n auto tests/test_for_you_fixtures.py tests/test_for_you.py
+uv run pytest -n auto tests/for_you/test_for_you_fixtures.py tests/for_you/test_for_you.py
 ```

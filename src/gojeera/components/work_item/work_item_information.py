@@ -10,13 +10,13 @@ from textual.widgets import ContentSwitcher
 from gojeera.utils.ui.runtime import request_bindings_refresh
 
 if TYPE_CHECKING:
+    from gojeera.components.work_item.work_item_breadcrumb import WorkItemBreadcrumb
     from gojeera.components.work_item.work_item_development import WorkItemDevelopmentWidget
     from gojeera.components.work_item.work_item_fields import WorkItemFields
     from gojeera.components.work_item.work_item_history import WorkItemHistoryWidget
     from gojeera.components.work_item.work_item_summary import WorkItemSummary
     from gojeera.components.work_item.work_item_web_links import WorkItemRemoteLinksWidget
     from gojeera.internal.models.work_items import JiraWorkItem
-    from gojeera.widgets.work_item.work_item_breadcrumb import WorkItemBreadcrumb
 
 
 class WorkItemInformation(Container, can_focus=True):

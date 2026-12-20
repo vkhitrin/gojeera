@@ -6,11 +6,8 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 import yaml
 
-from gojeera.internal.store.files import get_config_directory, load_yaml_mapping
-
-ATLASSIAN_OAUTH2_AUTHORIZATION_URL = 'https://auth.atlassian.com/authorize'
-ATLASSIAN_OAUTH2_TOKEN_URL = 'https://auth.atlassian.com/oauth/token'
-ATLASSIAN_OAUTH2_REDIRECT_URI = 'http://127.0.0.1:49152/callback'
+from gojeera.internal.auth.oauth2 import OAUTH2_SCOPES
+from gojeera.internal.files import get_config_directory, load_yaml_mapping
 
 
 class AuthProfileBase(BaseModel):
@@ -84,8 +81,6 @@ class OAuth2AuthProfile(AuthProfileBase):
         return self.client_id
 
     def oauth_scopes(self) -> list[str] | None:
-        from gojeera.internal.auth.oauth2 import OAUTH2_SCOPES
-
         return OAUTH2_SCOPES
 
     def api_token_fallback_profile(self) -> str | None:

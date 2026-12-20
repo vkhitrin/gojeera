@@ -5,9 +5,7 @@ from typing import Any
 from textual.reactive import Reactive, reactive
 
 from gojeera.utils.data import fields
-from gojeera.utils.data.fields import (
-    FieldMode as UserFieldMode,
-)
+from gojeera.utils.data.fields import FieldMode as UserFieldMode
 from gojeera.widgets.selection.user_selection_input import (
     UNASSIGNED_OPTION,
     UNASSIGNED_VALUE,

@@ -8,10 +8,10 @@ from textual.command import DiscoveryHit, Hit, Hits, Provider
 from textual.screen import Screen
 from textual.widgets import TextArea
 
-from gojeera.components.screens.comment_screen import CommentScreen
-from gojeera.components.screens.create_work_item_screen import AddWorkItemScreen
-from gojeera.components.screens.edit_work_item_info_screen import EditWorkItemInfoScreen
-from gojeera.components.screens.work_log_screen import LogWorkScreen
+from gojeera.components.screens.editing.comment_screen import CommentScreen
+from gojeera.components.screens.editing.create_work_item_screen import AddWorkItemScreen
+from gojeera.components.screens.editing.edit_work_item_info_screen import EditWorkItemInfoScreen
+from gojeera.components.screens.editing.work_log_screen import LogWorkScreen
 from gojeera.widgets.markdown.extended_adf_markdown_textarea import ExtendedADFMarkdownTextArea
 
 logger = logging.getLogger('gojeera')
@@ -40,22 +40,11 @@ class EditorCommandProvider(Provider):
         )
 
     def _has_focused_description_widget(self, screen: Screen) -> bool:
-        try:
-            description_widgets = list(screen.query(ExtendedADFMarkdownTextArea))
-            if not description_widgets:
-                return False
-
-            for desc_widget in description_widgets:
-                try:
-                    textarea = desc_widget.query_one(TextArea)
-                    if textarea.has_focus:
-                        return True
-                except Exception:
-                    continue
-
-            return False
-        except Exception:
-            return False
+        for description in screen.query(ExtendedADFMarkdownTextArea):
+            textarea = description.query_one_optional(TextArea)
+            if textarea is not None and textarea.has_focus:
+                return True
+        return False
 
     def _eligible_target_screen(self) -> Screen | None:
         target_screen = self._target_screen()

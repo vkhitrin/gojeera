@@ -160,11 +160,21 @@ class WorkItemsContainer(Container):
             self._three_split_layout = self.screen.query_one('#three-split-layout', Horizontal)
         return self._three_split_layout
 
+    def show_result_count(self, count: int) -> None:
+        self.displayed_count = count
+
+    def finish_results(self, results_loaded: bool, displayed_count: int | None) -> None:
+        if self.results_loaded != results_loaded:
+            self.results_loaded = results_loaded
+        if displayed_count is not None and self.displayed_count != displayed_count:
+            self.displayed_count = displayed_count
+        self.hide_loading()
+
     def compose(self) -> ComposeResult:
         yield WorkItemSearchResultsControls()
         with VerticalGroup(classes='tab-content-container') as content:
             content.display = True
-            yield WorkItemSearchResultsScroll()
+            yield WorkItemSearchResultsScroll(self)
         yield Static('', classes='work-items-section-spacer')
         with Horizontal(id='work-items-page-footer-row') as footer_row:
             footer_row.display = False

@@ -8,12 +8,12 @@ from textual.widgets import DataTable
 
 from gojeera.components.tabs.table_tab import WORK_ITEM_NAVIGATION_BINDINGS, TableTabWidget
 from gojeera.internal.jira.controller import APIControllerResponse
+from gojeera.internal.jira.reference import resolve_work_item_reference
 from gojeera.internal.models.jira import JiraWorkItemGenericFields
 from gojeera.internal.models.work_items import (
     JiraWorkItem,
     RelatedJiraWorkItem,
 )
-from gojeera.utils.jira.reference import resolve_work_item_reference
 from gojeera.widgets.layout.extended_table import TableRecord
 
 if TYPE_CHECKING:
@@ -57,7 +57,7 @@ class RelatedWorkItemsWidget(TableTabWidget):
             self.run_worker(self.link_work_items(data))
 
     async def action_link_work_item(self) -> None:
-        from gojeera.components.screens.new_related_work_item_screen import (
+        from gojeera.components.screens.editing.new_related_work_item_screen import (
             AddWorkItemRelationshipScreen,
         )
 

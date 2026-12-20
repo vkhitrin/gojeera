@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from textual.command import DiscoveryHit, Hit, Hits, Provider
+
+
+@runtime_checkable
+class WorkspaceActions(Protocol):
+    async def action_create_work_item(self) -> None: ...
 
 
 class ActionCommandProvider(Provider):
     """Shared command-palette provider for screen actions."""
 
     def _get_main_screen(self):
-        from gojeera.app import JiraApp
-
-        if isinstance(self.app, JiraApp):
+        if isinstance(self.app, WorkspaceActions):
             return self.app
         return None
 

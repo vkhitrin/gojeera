@@ -10,17 +10,20 @@ import click
 import httpx
 from rich.prompt import Confirm, Prompt
 
-from gojeera.internal.auth.oauth2 import OAUTH2_SCOPES, get_atlassian_accessible_resources
-from gojeera.internal.auth.profiles import (
+from gojeera.internal.auth.oauth2 import (
     ATLASSIAN_OAUTH2_AUTHORIZATION_URL,
     ATLASSIAN_OAUTH2_REDIRECT_URI,
+    OAUTH2_SCOPES,
+    get_atlassian_accessible_resources,
+)
+from gojeera.internal.auth.profiles import (
     BasicAuthProfile,
     OAuth2AuthProfile,
     list_profiles,
     remove_profile,
     upsert_profile,
 )
-from gojeera.internal.store.secret import (
+from gojeera.internal.auth.secret import (
     SecretStoreError,
     delete_jira_api_token,
     delete_jira_oauth2_client_id,
@@ -332,7 +335,7 @@ def _create_api_token_fallback_profile(
             continue
         if profile_name not in profiles:
             break
-        click.echo(f'Profile "{profile_name}" already exists. Select it from the picker instead.')
+        click.echo(f'Profile "{profile_name}" already exists. Choose it in the picker instead.')
 
     instance_url = (
         Prompt.ask('[bold]Fallback Jira instance URL[/bold]', default=default_site)
@@ -538,8 +541,8 @@ def cli(
     if theme:
         from textual.theme import BUILTIN_THEMES
 
+        from gojeera.internal.files import get_themes_directory
         from gojeera.internal.store.config import ApplicationConfiguration
-        from gojeera.internal.store.files import get_themes_directory
         from gojeera.internal.styling.themes import (
             create_themes_from_config,
             load_themes_from_directory,
@@ -555,8 +558,8 @@ def cli(
             if _echo_invalid_theme_file_error(str(e)):
                 sys.exit(1)
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug('Unable to load the theme directory (%s)', type(exc).__name__)
 
         try:
             settings = ApplicationConfiguration()
@@ -565,8 +568,8 @@ def cli(
                 if custom_themes_attr:
                     config_themes = create_themes_from_config(custom_themes_attr)
                     valid_themes.update(t.name for t in config_themes)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug('Unable to load custom theme settings (%s)', type(exc).__name__)
 
         if theme not in valid_themes:
             click.echo('The name of the theme you provided is not supported.')
@@ -621,22 +624,17 @@ def cli(
 
     from pydantic import ValidationError
 
-    from gojeera.internal.store.config import ApplicationConfiguration
+    from gojeera.internal.store.config import ApplicationConfiguration, UnknownProfileError
 
     try:
         settings = ApplicationConfiguration()
-        if profile is not None:
-            if profile not in settings.jira.profiles:
-                click.echo(f'Authentication profile not found: {profile}')
-                sys.exit(1)
-            settings.jira.activate_profile(profile)
+        settings.apply_startup_options(profile, search_on_startup)
         try:
             _refresh_oauth2_access_token_on_startup(settings)
         except (httpx.HTTPError, SecretStoreError, ValueError) as e:
             click.echo(f'Authentication refresh failed during startup: {e}')
             sys.exit(1)
-        settings.search_on_startup = search_on_startup
-    except FileNotFoundError as e:
+    except (FileNotFoundError, UnknownProfileError) as e:
         click.echo(str(e))
         sys.exit(1)
     except (ValidationError, ValueError) as e:

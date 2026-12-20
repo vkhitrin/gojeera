@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 import shlex
-import subprocess
+import subprocess  # nosec B404
 from tempfile import TemporaryDirectory
 
 
@@ -32,7 +32,8 @@ def _editor_command() -> list[str]:
 
 def _run_editor(path: Path) -> None:
     try:
-        result = subprocess.run(
+        # The user selects a local editor and controls when it exits. No shell is used.
+        result = subprocess.run(  # nosec B603
             [*_editor_command(), str(path)],
             check=False,
             env=_build_editor_env(),

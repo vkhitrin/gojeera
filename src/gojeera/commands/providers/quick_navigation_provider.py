@@ -4,9 +4,9 @@ from typing import TYPE_CHECKING, cast
 
 from textual.command import DiscoveryHit, Hit, Hits, Provider
 
-from gojeera.utils.jira.reference import WorkItemReferenceLoader, load_work_item_reference
+from gojeera.internal.jira.reference import WorkItemReferenceLoader, load_work_item_reference
 from gojeera.utils.jira.urls import extract_work_item_key
-from gojeera.widgets.layout.sub_palette import mark_sub_command_palette_hit
+from gojeera.widgets.navigation.sub_palette import mark_sub_command_palette_hit
 
 if TYPE_CHECKING:
     from gojeera.app import JiraApp

@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from contextlib import suppress
 import logging
 import textwrap
 from typing import Any, cast
@@ -18,14 +19,8 @@ from textual.widgets import Input
 from textual_autocomplete._autocomplete import AutoCompleteList
 from textual_tags import Tag, TagAutoComplete, TagInput, Tags
 
-from gojeera.utils.data.fields import (
-    BaseField,
-    require_create_mode,
-    require_update_mode,
-)
-from gojeera.utils.data.fields import (
-    FieldMode as MultiSelectFieldMode,
-)
+from gojeera.utils.data.fields import BaseField, require_create_mode, require_update_mode
+from gojeera.utils.data.fields import FieldMode as MultiSelectFieldMode
 from gojeera.widgets.selection.dropdown_positioning import constrain_dropdown_offset
 
 logger = logging.getLogger('gojeera')
@@ -558,10 +553,7 @@ class MultiSelect(Tags, BaseField):
         if not self._suspend_tag_selection_messages:
 
             def trigger_validation():
-                try:
-                    self.post_message(Tag.Selected(tag))
-                except Exception:
-                    pass
+                self.post_message(Tag.Selected(tag))
 
             self.call_later(trigger_validation)
 
@@ -606,11 +598,9 @@ class MultiSelect(Tags, BaseField):
         has been removed from the DOM during navigation. We wrap this in a try-except
         to prevent NoMatches errors during cleanup.
         """
-        try:
+        with suppress(NoMatches):
             if self.is_attached:
                 await super().watch_selected_tags()
-        except Exception:
-            pass
 
     async def on_mount(self) -> None:
         """Mount handler - manually mount initially selected tags."""
@@ -618,17 +608,13 @@ class MultiSelect(Tags, BaseField):
         await super().on_mount()
 
         def set_placeholder_text():
-            try:
+            with suppress(NoMatches):
                 self.tag_input_widget.placeholder = ''
-            except Exception:
-                pass
 
         self.call_later(set_placeholder_text)
 
-        try:
+        with suppress(NoMatches):
             self.tag_input_widget.styles.display = 'block'
-        except Exception:
-            pass
 
         if hasattr(self, '_initially_selected_tags'):
             self._suspend_tag_selection_messages = True
@@ -659,19 +645,16 @@ class MultiSelect(Tags, BaseField):
         if not self.allow_new_tags:
             return
 
-        try:
-            tags = list(self.query(Tag))
-            if not tags:
-                return
+        tags = list(self.query(Tag))
+        if not tags:
+            return
 
-            last_tag = tags[-1]
+        last_tag = tags[-1]
 
-            if last_tag.value in self.tag_values:
-                self.tag_values.discard(last_tag.value)
+        if last_tag.value in self.tag_values:
+            self.tag_values.discard(last_tag.value)
 
-            await last_tag.remove()
-        except Exception:
-            pass
+        await last_tag.remove()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """
@@ -834,10 +817,8 @@ class MultiSelect(Tags, BaseField):
 
             self.tag_values.update(self._all_option_names)
 
-            try:
+            with suppress(NoMatches):
                 self.tag_input_widget.styles.display = 'block'
-            except Exception:
-                pass
 
             if self._original_value:
                 selected_tag_names = [

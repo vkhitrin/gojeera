@@ -3,9 +3,7 @@ from typing import Any
 from textual.widgets import Select
 
 from gojeera.utils.data import fields
-from gojeera.utils.data.fields import (
-    FieldMode as SelectionFieldMode,
-)
+from gojeera.utils.data.fields import FieldMode as SelectionFieldMode
 from gojeera.widgets.selection.vim_select import VimSelect
 
 

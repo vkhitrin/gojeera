@@ -1,24 +1,23 @@
 import asyncio
+from contextlib import suppress
 import logging
 
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.timer import Timer
 from textual.widgets import Label, TabPane, TextArea
 from textual.widgets._tabbed_content import ContentTab
 from textual.worker import Worker
 
-from gojeera.utils.data.fields import (
-    BaseField,
-    FieldMode,
-)
+from gojeera.utils.data.fields import BaseField, FieldMode
 from gojeera.utils.markdown.adf_helpers import render_markdown_checkboxes, text_to_adf
-from gojeera.utils.ui.delayed_lookup import cancel_delayed_lookup, schedule_delayed_lookup
 from gojeera.widgets.markdown.extended_textarea import ExtendedTextArea
 from gojeera.widgets.markdown.gojeera_markdown import GojeeraMarkdown
 from gojeera.widgets.navigation.extended_jumper import set_jump_mode
 from gojeera.widgets.navigation.extended_tabbed_content import ExtendedTabbedContent
+from gojeera.widgets.selection.delayed_lookup import cancel_delayed_lookup, schedule_delayed_lookup
 
 logger = logging.getLogger('gojeera')
 ADF_WARNING_LOOKUP_DELAY_SECONDS = 0.15
@@ -172,10 +171,8 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
     @text.setter
     def text(self, value: str) -> None:
         self._text = value
-        try:
+        with suppress(NoMatches):
             self.textarea.text = value
-        except Exception:
-            pass
 
     @property
     def required(self) -> bool:
@@ -204,7 +201,7 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
     @on(ExtendedTabbedContent.TabActivated)
     def handle_tab_activated(self, event: ExtendedTabbedContent.TabActivated) -> None:
         if event.pane.id == f'{self.id}-preview-tab':
-            try:
+            with suppress(NoMatches):
                 current_text = self.textarea.text if hasattr(self.textarea, 'text') else ''
                 if current_text != self._preview_source:
                     preview_text = (
@@ -215,8 +212,6 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
                     self.markdown_preview.update(preview_text)
                     self._preview_source = current_text
                 self._schedule_adf_warning_check(current_text, delay=0)
-            except Exception:
-                pass
 
     def get_value_for_create(self) -> str | None:
         text = self.text.strip() if self.text else ''
@@ -226,15 +221,13 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
         pass
 
     def make_jumpable(self) -> None:
-        try:
+        with suppress(NoMatches):
             content_tabs = list(self.tabbed_content.query(ContentTab))
             for content_tab in content_tabs:
                 content_tab.can_focus = False
                 set_jump_mode(content_tab, 'click')
 
             set_jump_mode(self.textarea, 'focus')
-        except Exception:
-            pass
 
     def get_jumper_focus_target(self) -> TextArea | None:
         """Return the underlying textarea used for keyboard input."""
@@ -253,8 +246,8 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
             self.textarea.insert(mention_text)
             self._text = self.textarea.text
 
-        except Exception:
-            pass
+        except NoMatches:
+            self.notify('Editor unavailable. Mention was not inserted.', severity='warning')
 
     def _schedule_adf_warning_check(
         self,
@@ -315,7 +308,7 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
         self._warning_result = None
 
     def _update_warning_display(self) -> None:
-        try:
+        with suppress(NoMatches):
             if self._adf_warnings:
                 warning_text = '⚠ ADF Conversion Warnings:\n' + '\n'.join(
                     f'  • {w}' for w in self._adf_warnings
@@ -324,11 +317,9 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
                 self.warning_label.display = True
             else:
                 self.warning_label.display = False
-        except Exception:
-            pass
 
     def _update_tab_label(self) -> None:
-        try:
+        with suppress(NoMatches):
             content_tabs = list(self.tabbed_content.query(ContentTab))
 
             for tab in content_tabs:
@@ -346,5 +337,3 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
                     else:
                         tab.update('Preview')
                     break
-        except Exception:
-            pass

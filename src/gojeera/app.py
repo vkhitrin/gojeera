@@ -11,7 +11,6 @@ import sys
 from typing import TYPE_CHECKING, cast
 
 from pythonjsonlogger.json import JsonFormatter
-from textual import events
 from textual.app import App, InvalidThemeError
 from textual.binding import Binding
 from textual.theme import Theme
@@ -150,16 +149,6 @@ def get_repository_command_provider() -> type[Provider]:
 
 class WorkspaceMixin(SearchWorkspace):
     """Coordinate the active work item and its workspace actions."""
-
-    async def _on_key(self, event: events.Key) -> None:
-        if event.key == 'ctrl+g' and self.focused_work_item_link_key:
-            event.prevent_default()
-            event.stop()
-            self.run_worker(
-                self.load_work_item(self.focused_work_item_link_key),
-                exclusive=True,
-            )
-            return
 
     async def on_mount(self) -> None:
         if self.atlassian_context.user_info:

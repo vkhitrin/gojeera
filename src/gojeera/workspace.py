@@ -140,13 +140,6 @@ class SearchWorkspace(App):
             tooltip='Discard pending field changes',
             show=True,
         ),
-        Binding(
-            key='ctrl+g',
-            action='go_to_parent_work_item',
-            description='Go To Parent',
-            tooltip='Load the parent work item',
-            show=True,
-        ),
         *WORK_ITEM_WORKLOG_BINDINGS,
         register_binding_in_command_palette(
             Binding(

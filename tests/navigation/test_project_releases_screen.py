@@ -1,5 +1,6 @@
 import asyncio
 from typing import cast
+from unittest.mock import AsyncMock
 
 from httpx import Response
 import pytest
@@ -8,6 +9,7 @@ import respx
 from gojeera.app import JiraApp
 from gojeera.components.screens.projects.project_releases_screen import ProjectReleasesScreen
 from gojeera.internal.jira.controller import APIController, APIControllerResponse
+from gojeera.internal.jira.jql import release_work_items_jql
 from gojeera.internal.models.jira import (
     JiraProjectRelease,
     JiraServerInfo,
@@ -142,6 +144,32 @@ def assert_project_releases_snapshot(snap_compare, mock_configuration, mock_user
 
 
 class TestProjectReleasesScreen:
+    @pytest.mark.parametrize('key', ['ctrl+j', 'enter'])
+    async def test_project_shortcuts(
+        self,
+        mock_configuration,
+        mock_user_info,
+        mock_jira_api_with_project_releases,
+        monkeypatch,
+        key,
+    ):
+        app = JiraApp(settings=mock_configuration, user_info=mock_user_info)
+        search = AsyncMock()
+        monkeypatch.setattr(app, 'action_run_recent_search', search)
+        async with app.run_test() as pilot:
+            await open_project_releases_status_filter(pilot)
+            screen = app.screen
+            assert isinstance(screen, ProjectReleasesScreen)
+            screen.status_filter.highlighted = 0
+            await pilot.press('ctrl+j')
+            assert screen.status_filter.highlighted == 1
+            search.assert_not_awaited()
+            await pilot.press('escape')
+            release = screen._rendered_releases[screen.table.cursor_row]
+            (screen.text_filter if key == 'ctrl+j' else screen.table).focus()
+            await pilot.press(key)
+            search.assert_awaited_once_with(release_work_items_jql('ENG', release.name))
+
     @pytest.mark.asyncio
     async def test_releases_render_the_first_page_while_later_pages_load(
         self,

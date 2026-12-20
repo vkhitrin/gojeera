@@ -182,6 +182,22 @@ def assert_project_repositories_payload_snapshot(
 
 
 class TestProjectRepositoriesScreen:
+    @pytest.mark.parametrize('key', ['ctrl+j', 'enter'])
+    async def test_project_shortcuts(self, mock_configuration, mock_user_info, key):
+        app = JiraApp(settings=mock_configuration, user_info=mock_user_info)
+        repositories = [
+            JiraProjectRepository(id='repo-1', name='platform-api'),
+            JiraProjectRepository(id='repo-2', name='platform-web'),
+        ]
+        app.api = cast(APIController, FakeProjectRepositoriesAPI(repositories))
+        async with app.run_test() as pilot:
+            await open_project_repositories_screen(pilot)
+            screen = app.screen
+            assert isinstance(screen, ProjectRepositoriesScreen)
+            (screen.text_filter if key == 'ctrl+j' else screen.table).focus()
+            await pilot.press(key)
+            assert isinstance(app.screen, RepositoryPullRequestsScreen)
+
     @pytest.mark.asyncio
     async def test_repositories_render_the_first_page_while_later_pages_load(
         self,

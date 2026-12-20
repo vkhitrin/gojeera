@@ -129,7 +129,7 @@ gojeera --profile "service_account"
 
 ## External Editing
 
-When focus is on an editable text widget, press `F2` to open its contents in
+When focus is on an editable text widget, press `Ctrl+G` to open its contents in
 your external editor from `$EDITOR`.
 
 ## Unified Search

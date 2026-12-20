@@ -95,11 +95,11 @@ async def open_description_and_hover_internal_link(pilot):
     await pilot.pause()
 
 
-async def load_focused_internal_jira_link_from_keybind(pilot):
+async def load_focused_internal_jira_link_from_action(pilot):
     await open_description_and_hover_internal_link(pilot)
     assert pilot.app.focused_work_item_link_key == 'ENG-7'
 
-    await pilot.press('ctrl+g')
+    await pilot.app.action_go_to_parent_work_item()
     await pilot.app.workers.wait_for_complete()
     await wait_until(lambda: pilot.app.current_loaded_work_item_key == 'ENG-7', timeout=3.0)
 
@@ -298,10 +298,10 @@ class TestWorkItemDescription:
     def test_internal_jira_link_tooltip_snapshot(self): ...
 
     @with_snapshot_assertion(
-        load_focused_internal_jira_link_from_keybind,
+        load_focused_internal_jira_link_from_action,
         configure_app=lambda app: setattr(app, '_disable_tooltips', False),
     )
-    def test_loads_focused_internal_jira_link_from_keybind(self): ...
+    def test_loads_focused_internal_jira_link_from_action(self): ...
 
     @with_snapshot_assertion(click_attachment_link_and_open_attachments_tab)
     def test_attachment_link_opens_attachments_tab(self): ...

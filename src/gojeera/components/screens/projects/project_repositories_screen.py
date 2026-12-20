@@ -26,8 +26,8 @@ class ProjectRepositoriesScreen(DebouncedFilterMixin, ExtendedModalScreen[None])
     """Modal screen displaying repositories associated with a Jira project."""
 
     BINDINGS = ExtendedModalScreen.BINDINGS + [
+        Binding('ctrl+j', 'view_repository_pull_requests', 'View pull requests'),
         Binding('ctrl+o', 'open_repository_in_browser', 'Open in browser'),
-        Binding('ctrl+g', 'view_repository_pull_requests', 'View pull requests'),
     ]
     TITLE = 'Project Repositories'
     FILTER_RENDER_DELAY_SECONDS = 0.075
@@ -212,6 +212,7 @@ class ProjectRepositoriesScreen(DebouncedFilterMixin, ExtendedModalScreen[None])
         self.notify('Opening repository in the browser...', title=repository.name)
         self.app.open_url(repository.url)
 
+    @on(RepositoryTable.RowSelected, '#project-repositories-table')
     async def action_view_repository_pull_requests(self) -> None:
         repository = self._selected_repository()
         if repository is None:

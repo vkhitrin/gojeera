@@ -30,7 +30,7 @@ class ProjectReleasesScreen(DebouncedFilterMixin, ExtendedModalScreen[None]):
     """Modal screen displaying Jira releases for a project."""
 
     BINDINGS = ExtendedModalScreen.BINDINGS + [
-        Binding('ctrl+g', 'search_release_work_items', 'Search release work items'),
+        Binding('ctrl+j', 'search_release_work_items', 'Search release work items'),
     ]
     TITLE = 'Project Releases'
     FILTER_RENDER_DELAY_SECONDS = 0.075
@@ -302,6 +302,7 @@ class ProjectReleasesScreen(DebouncedFilterMixin, ExtendedModalScreen[None]):
     def handle_text_filter_changed(self) -> None:
         self._schedule_filter_render()
 
+    @on(ReleaseTable.RowSelected, '#project-releases-table')
     async def action_search_release_work_items(self) -> None:
         release = self._selected_release()
         if release is None:

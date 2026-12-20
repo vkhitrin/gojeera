@@ -115,7 +115,6 @@ async def test_repository_table_uses_enter_to_navigate(monkeypatch) -> None:
         binding if isinstance(binding, Binding) else Binding(*binding)
         for binding in screen.BINDINGS
     ]
-    assert all(binding.key != 'ctrl+g' for binding in bindings)
     assert any(
         binding.key == 'enter' and binding.action == 'go_to_work_item' for binding in bindings
     )
@@ -318,10 +317,6 @@ async def test_work_item_table_navigation(widget_type, monkeypatch) -> None:
         load_work_item = Mock()
         monkeypatch.setattr(widget, 'load_work_item', load_work_item)
         widget.table.focus()
-        assert all(binding.key != 'ctrl+g' for binding in widget.BINDINGS)
-        await pilot.press('ctrl+g')
-        await pilot.pause()
-        load_work_item.assert_not_called()
         await pilot.press('enter')
         await pilot.pause()
         assert load_work_item.call_count == 1

@@ -18,7 +18,7 @@ class SupportsExternalEditor(Protocol):
 
 
 EXTERNAL_EDITOR_BINDING = Binding(
-    key='f2',
+    key='ctrl+g',
     action='open_external_editor',
     description='Edit',
     show=True,

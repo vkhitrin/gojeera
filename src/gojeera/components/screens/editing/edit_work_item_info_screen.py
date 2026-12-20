@@ -35,7 +35,7 @@ class EditWorkItemInfoScreen(DescriptionActionsMixin, DynamicModalScreen[dict[st
             work_item_key: str = self.work_item.key
             self._modal_title = f'{self.TITLE} - {work_item_key}'
         else:
-            self._modal_title = self.TITLE
+            self._modal_title = self.TITLE or ''
 
         self._original_summary = self.work_item.summary if self.work_item else ''
         self._original_description = self._initial_description_text()

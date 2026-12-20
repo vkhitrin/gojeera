@@ -492,7 +492,7 @@ class MultiSelect(Tags, BaseField):
         else:
             tag_input.styles.display = 'none'
 
-    def watch_allow_new_tags(self) -> None:  # ty: ignore[invalid-method-override]
+    def watch_allow_new_tags(self) -> None:  # ty: ignore[incompatible-method-override]
         """
         Keep the tag input visibility in sync without using upstream async watchers.
 
@@ -502,7 +502,7 @@ class MultiSelect(Tags, BaseField):
 
         self._sync_tag_input_display()
 
-    def watch_tag_values(self) -> None:  # ty: ignore[invalid-method-override]
+    def watch_tag_values(self) -> None:  # ty: ignore[incompatible-method-override]
         """
         Keep the tag input visibility in sync without using upstream async watchers.
 

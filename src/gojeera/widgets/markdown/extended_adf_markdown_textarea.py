@@ -112,7 +112,6 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
             required=required,
         )
 
-        self._required = required
         self._text = initial_text
         self._initial_text = initial_text
         self._initial_wrap_width_hint = initial_wrap_width_hint
@@ -173,13 +172,6 @@ class ExtendedADFMarkdownTextArea(Vertical, BaseField):
         self._text = value
         with suppress(NoMatches):
             self.textarea.text = value
-
-    @property
-    def required(self) -> bool:
-        return self._required
-
-    def mark_required(self) -> None:
-        self._required = True
 
     @on(TextArea.Changed)
     def handle_textarea_changed(self, event: TextArea.Changed) -> None:

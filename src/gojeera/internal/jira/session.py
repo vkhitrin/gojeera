@@ -1,6 +1,6 @@
 import asyncio
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 import dataclasses
 from dataclasses import dataclass
@@ -387,7 +387,7 @@ class ControllerSession:
         return JiraAPI(auth=fallback_auth, configuration=self.config)
 
     @asynccontextmanager
-    async def _client_with_api_token_fallback(self) -> AsyncIterator[JiraAPI]:
+    async def _client_with_api_token_fallback(self) -> AsyncGenerator[JiraAPI, None]:
         fallback_client = self._build_api_token_fallback_client()
         try:
             yield fallback_client or self.client

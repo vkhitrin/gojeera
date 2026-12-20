@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import logging
 import sys
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, Generic, NoReturn, TypeVar, cast
 
 # https://darren.codes/posts/python-startup-time/
 sys.modules['httpx._main'] = cast(Any, None)
@@ -62,8 +62,11 @@ def _setup_ssl_certificates(configuration: ApplicationConfiguration) -> SSLCerti
     return SSLCertificateSettings(cert=cert, verify_ssl=verify_ssl)
 
 
-class BaseHTTPClient:
-    client: httpx.AsyncClient | httpx.Client
+_ClientT = TypeVar('_ClientT', httpx.AsyncClient, httpx.Client)
+
+
+class BaseHTTPClient(Generic[_ClientT]):
+    client: _ClientT
 
     def __init__(
         self,
@@ -74,7 +77,7 @@ class BaseHTTPClient:
         instance_base_url: str | None = None,
         bearer_token: str | None = None,
         token_refresh_callback: Callable[[bool], str | None] | None = None,
-        shared_client: httpx.AsyncClient | httpx.Client | None = None,
+        shared_client: _ClientT | None = None,
     ) -> None:
         self.base_url: str = base_url.rstrip('/')
         self.instance_base_url: str | None = (
@@ -110,9 +113,7 @@ class BaseHTTPClient:
             'limits': limits,
         }
 
-    def _create_client(
-        self, configuration: ApplicationConfiguration
-    ) -> httpx.AsyncClient | httpx.Client:
+    def _create_client(self, configuration: ApplicationConfiguration) -> _ClientT:
         del configuration
         raise NotImplementedError
 
@@ -508,13 +509,11 @@ class BaseHTTPClient:
         raise NotImplementedError
 
 
-class AsyncHTTPClient(BaseHTTPClient):
+class AsyncHTTPClient(BaseHTTPClient[httpx.AsyncClient]):
     """An async HTTP client for the Jira RETS API.
 
     This is useful for operations in endpoints that do not return JSON data, e.g. for downloading file attachments.
     """
-
-    client: httpx.AsyncClient
 
     def _create_client(self, configuration: ApplicationConfiguration) -> httpx.AsyncClient:
         return self._create_async_client(configuration)
@@ -605,13 +604,11 @@ class JSONResponseMixin:
         return response.json()
 
 
-class JiraClient(JSONResponseMixin, BaseHTTPClient):
+class JiraClient(JSONResponseMixin, BaseHTTPClient[httpx.Client]):
     """A sync JSON client for the Jira REST API.
 
     This is useful for endpoints that support JSON but do not support async operations, e.g. uploading file attachments.
     """
-
-    client: httpx.Client
 
     def _create_client(self, configuration: ApplicationConfiguration) -> httpx.Client:
         return self._create_sync_client(configuration)

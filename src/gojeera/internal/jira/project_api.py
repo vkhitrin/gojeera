@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 import logging
 import re
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 from urllib.parse import urlparse
 
 import httpx
@@ -38,8 +38,16 @@ from gojeera.utils.jira.graphql import (
 if TYPE_CHECKING:
     from gojeera.internal.store.config import ApplicationConfiguration, JiraAuthContext
 
-ClientT = TypeVar('ClientT', AsyncJiraClient, JiraClient, AsyncHTTPClient, GraphQLClient)
 WORK_ITEM_KEY_SEARCH_PATTERN = re.compile(r'(?<![A-Z0-9])([A-Z][A-Z0-9]+-\d+)(?![A-Z0-9])')
+
+
+class _ClientOptions(TypedDict):
+    instance_base_url: str | None
+    api_email: str | None
+    api_token: str | None
+    configuration: ApplicationConfiguration
+    bearer_token: str | None
+    token_refresh_callback: Callable[[bool], str | None] | None
 
 
 class ProjectAPI:
@@ -63,49 +71,35 @@ class ProjectAPI:
         self._oauth2_token_refresher = oauth2_token_refresher
         self._sync_client_base_url = rest_api_base_url
         self._sync_client: JiraClient | None = None
-        self._client = self._build_http_client(
-            AsyncJiraClient,
-            auth=auth,
-            configuration=configuration,
+        options = self._client_options()
+        self._client = AsyncJiraClient(
             base_url=rest_api_base_url,
-            oauth2_token_refresher=oauth2_token_refresher,
+            **options,
         )
         shared_async_client = self._client.client
-        self._async_http_client = self._build_http_client(
-            AsyncHTTPClient,
-            auth=auth,
-            configuration=configuration,
+        self._async_http_client = AsyncHTTPClient(
             base_url=rest_api_base_url,
-            oauth2_token_refresher=oauth2_token_refresher,
             shared_client=shared_async_client,
+            **options,
         )
-        self._agile_client = self._build_http_client(
-            AsyncJiraClient,
-            auth=auth,
-            configuration=configuration,
+        self._agile_client = AsyncJiraClient(
             base_url=f'{auth.api_base_url.rstrip("/")}{agile_api_path_prefix}',
-            oauth2_token_refresher=oauth2_token_refresher,
             shared_client=shared_async_client,
+            **options,
         )
         service_desk_api_path_prefix = rest_api_path_prefix.replace(
             self.REST_API_PATH_PREFIX,
             self.SERVICE_DESK_API_PATH_PREFIX,
         )
-        self._service_desk_client = self._build_http_client(
-            AsyncJiraClient,
-            auth=auth,
-            configuration=configuration,
+        self._service_desk_client = AsyncJiraClient(
             base_url=f'{auth.api_base_url.rstrip("/")}{service_desk_api_path_prefix}',
-            oauth2_token_refresher=oauth2_token_refresher,
             shared_client=shared_async_client,
+            **options,
         )
-        self._graphql_client = self._build_http_client(
-            GraphQLClient,
-            auth=auth,
-            configuration=configuration,
+        self._graphql_client = GraphQLClient(
             base_url=self._graphql_base_url(auth),
-            oauth2_token_refresher=oauth2_token_refresher,
             shared_client=shared_async_client,
+            **options,
         )
         self._base_url = auth.api_base_url
         self.logger = logging.getLogger('gojeera')
@@ -123,25 +117,15 @@ class ProjectAPI:
         instance_base_url = auth.instance_base_url or auth.api_base_url
         return f'{instance_base_url.rstrip("/")}/gateway/api/graphql'
 
-    @staticmethod
-    def _build_http_client(
-        client_type: type[ClientT],
-        *,
-        auth: JiraAuthContext,
-        configuration: ApplicationConfiguration,
-        base_url: str,
-        oauth2_token_refresher: Callable[[bool], str | None] | None,
-        shared_client: httpx.AsyncClient | httpx.Client | None = None,
-    ) -> ClientT:
-        return client_type(
-            base_url=base_url,
+    def _client_options(self) -> _ClientOptions:
+        auth = self._auth
+        return _ClientOptions(
             instance_base_url=auth.instance_base_url,
             api_email=auth.api_email,
             api_token=auth.api_token.strip() if auth.api_token is not None else None,
-            configuration=configuration,
+            configuration=self._configuration,
             bearer_token=auth.bearer_token,
-            token_refresh_callback=oauth2_token_refresher,
-            shared_client=shared_client,
+            token_refresh_callback=self._oauth2_token_refresher,
         )
 
     async def close(self) -> None:
@@ -184,12 +168,9 @@ class ProjectAPI:
     @property
     def sync_client(self) -> JiraClient:
         if self._sync_client is None:
-            self._sync_client = self._build_http_client(
-                JiraClient,
-                auth=self._auth,
-                configuration=self._configuration,
+            self._sync_client = JiraClient(
                 base_url=self._sync_client_base_url,
-                oauth2_token_refresher=self._oauth2_token_refresher,
+                **self._client_options(),
             )
         return self._sync_client
 

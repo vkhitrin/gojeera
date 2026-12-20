@@ -700,7 +700,7 @@ def replace_date_with_colored_text(adf: dict) -> dict:
                     try:
                         timestamp_s = int(timestamp_ms) / 1000
                         # Preserve the existing local-time rendering contract for ADF dates.
-                        date_str = datetime.fromtimestamp(timestamp_s).strftime('%Y-%m-%d')  # noqa: DTZ006
+                        date_str = datetime.fromtimestamp(timestamp_s).strftime('%Y-%m-%d')
                         new_content.append(
                             _text_node_with_marks(
                                 node,

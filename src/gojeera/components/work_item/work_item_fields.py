@@ -28,6 +28,7 @@ from gojeera.internal.models.jira import (
     JiraUser,
 )
 from gojeera.internal.models.updates import (
+    work_item_assignee_has_changed,
     work_item_priority_has_changed,
 )
 from gojeera.internal.models.work_items import JiraWorkItem, PaginatedJiraWorklog
@@ -60,6 +61,8 @@ __all__ = ['WorkItemFields', 'WorkItemUpdated']
 
 class WorkItemFields(FieldEditing):
     """Load work item fields and coordinate saving changes."""
+
+    _assignable_users: list[JiraUser] | None = None
 
     async def on_mount(self) -> None:
         self.fields_stack.display = False
@@ -144,13 +147,16 @@ class WorkItemFields(FieldEditing):
         self,
         updated_work_item: JiraWorkItem,
         changed_fields: set[str] | None = None,
+        *,
+        submitted_assignee: str | None = None,
     ) -> None:
-        if not self.work_item:
+        current = self.work_item
+        if not self._form_available or current is None:
             return
 
         self._loading_form = True
         try:
-            self.work_item.__dict__.update(updated_work_item.__dict__)
+            current.__dict__.update(updated_work_item.__dict__)
             editable_fields = self._determine_editable_fields(updated_work_item)
             refresh_all = changed_fields is None or 'status' in changed_fields
 
@@ -178,25 +184,9 @@ class WorkItemFields(FieldEditing):
                     )
 
                 if refresh_all or self._field_changed(
-                    changed_fields, self.assignee_selector.jira_field_key
-                ):
-                    if updated_work_item.assignee:
-                        self.assignee_selector.original_value = (
-                            updated_work_item.assignee.account_id
-                        )
-                        self.assignee_selector.value = updated_work_item.assignee.account_id
-                    else:
-                        self.assignee_selector.original_value = None
-                        self.assignee_selector.value = UNASSIGNED_VALUE
-
-                if refresh_all or self._field_changed(
                     changed_fields, self.priority_selector.jira_field_key
                 ):
-                    if updated_work_item.priority:
-                        self.priority_selector._original_value = updated_work_item.priority.id
-                        self.priority_selector.value = updated_work_item.priority.id
-                    else:
-                        self._clear_priority_selection()
+                    self._setup_priority_selector(updated_work_item)
 
                 if refresh_all or self._field_changed(changed_fields, 'status'):
                     if updated_work_item.status:
@@ -237,6 +227,7 @@ class WorkItemFields(FieldEditing):
                         updated_work_item.key,
                         updated_work_item.assignee,
                         editable_fields.get(self.assignee_selector.jira_field_key),
+                        submitted_assignee=submitted_assignee,
                     )
                 )
 
@@ -286,6 +277,8 @@ class WorkItemFields(FieldEditing):
                 )
 
             await asyncio.gather(*setup_tasks)
+            if not self._form_available or self.work_item is not current:
+                return
 
             if CONFIGURATION.get().enable_updating_additional_fields and refresh_all:
                 self.run_worker(
@@ -302,26 +295,22 @@ class WorkItemFields(FieldEditing):
         finally:
             self._loading_form = False
 
-    async def _refresh_work_item_fields(self) -> None:
-        if not self.work_item or not self.work_item.key:
-            return
-
-        work_item_key = self.work_item.key
-
+    async def _reload_work_item(self, work_item_key: str) -> JiraWorkItem | None:
         application = cast('JiraApp', self.app)
-        work_item_fields_response = await application.api.get_work_item(
-            work_item_id_or_key=work_item_key
-        )
-        if work_item_fields_response.success and work_item_fields_response.result:
-            updated_work_item = work_item_fields_response.result.work_items[0]
+        response = await application.api.get_work_item(work_item_id_or_key=work_item_key)
+        if not response.success or not response.result or not response.result.work_items:
+            return None
+        item = response.result.work_items[0]
+        return item if item.key == work_item_key else None
 
-            if self.work_item and self.work_item.key == updated_work_item.key:
-                await self._update_work_item_field_values(updated_work_item)
-            else:
-                self.work_item = updated_work_item
-
-            if updated_work_item:
-                self.post_message(WorkItemUpdated(updated_work_item))
+    async def _refresh_work_item_fields(self) -> None:
+        current = self.work_item
+        if not current or not current.key:
+            return
+        updated = await self._reload_work_item(current.key)
+        if updated and self.work_item is current:
+            await self._update_work_item_field_values(updated)
+            self.post_message(WorkItemUpdated(updated))
 
     def _request_adding_worklog(self, data: dict | None) -> None:
         if not data:
@@ -354,16 +343,15 @@ class WorkItemFields(FieldEditing):
         description: str | None = None,
         current_remaining_estimate: str | None = None,
     ) -> None:
-        work_item_key = self.work_item.key if self.work_item else None
-        if not work_item_key:
+        item = self.work_item
+        if not item or not item.key:
             return
+        work_item_key = item.key
 
         if not time_spent:
             self.notify(
                 'You need to provide the time spent on the task to log work', title=work_item_key
             )
-        elif not self.work_item or not self.work_item.key:
-            return
         else:
             if not started:
                 self.notify(
@@ -383,7 +371,7 @@ class WorkItemFields(FieldEditing):
 
             application = cast('JiraApp', self.app)
             response: APIControllerResponse = await application.api.add_work_item_worklog(
-                work_item_key_or_id=self.work_item.key,
+                work_item_key_or_id=work_item_key,
                 started=parsed_started,
                 time_spent=time_spent,
                 time_remaining=time_remaining,
@@ -393,7 +381,8 @@ class WorkItemFields(FieldEditing):
             if response.success:
                 self.notify('Work logged successfully', title=work_item_key)
 
-                await self._refresh_work_item_fields()
+                if self.work_item is item:
+                    await self._refresh_work_item_fields()
             else:
                 self.notify(
                     f'Failed to log work for the item: {response.error}',
@@ -416,14 +405,11 @@ class WorkItemFields(FieldEditing):
 
     @work(exclusive=False, group='save-work-item')
     async def _save_work_item(self) -> None:
-        if not self.work_item:
+        if not self.work_item or not self.work_item.key:
             self._save_in_progress = False
             return
-
-        work_item_key = self.work_item.key if self.work_item else None
-        if not work_item_key:
-            self._save_in_progress = False
-            return
+        current = self.work_item
+        work_item_key = current.key
 
         try:
             if (
@@ -441,21 +427,27 @@ class WorkItemFields(FieldEditing):
                 )
                 return
 
-            work_item_was_updated: bool = False
-
             payload: dict = self._build_payload_for_update()
 
             status_selector = self.maybe_work_item_status_selector
-            work_item_requires_transition = (
-                status_selector is not None
-                and status_selector.selection is not None
-                and self.work_item.status is not None
-                and status_selector.selected_status_id != self.work_item.status.id
+            transition_id = (
+                status_selector.selection
+                if status_selector
+                and current.status
+                and status_selector.selected_status_id != current.status.id
+                else None
             )
-
-            if not payload and not work_item_requires_transition:
+            if not payload and not transition_id:
                 return
 
+            submitted_assignee = self.assignee_selector.selection or UNASSIGNED_VALUE
+            # Some users can assign issues even when Jira omits Assignee from
+            # the edit screen. Keep ordinary edits in a single update whenever possible.
+            separate_assignment = 'assignee_account_id' in payload and 'assignee' not in (
+                self.work_item.get_edit_metadata() or {}
+            )
+            account_id = payload.pop('assignee_account_id') if separate_assignment else None
+            assignment_failed = False
             application = cast('JiraApp', self.app)
             work_item_updated_successfully = False
             work_item_transitioned_successfully = False
@@ -484,7 +476,6 @@ class WorkItemFields(FieldEditing):
                     )
                 else:
                     if response.success:
-                        work_item_was_updated = True
                         work_item_updated_successfully = True
                     else:
                         error_msg = response.error if response.error else 'Unknown error'
@@ -499,10 +490,32 @@ class WorkItemFields(FieldEditing):
                             title=work_item_key,
                         )
 
-            if work_item_requires_transition:
-                transition_id = status_selector.selection if status_selector else None
+                if not work_item_updated_successfully and (
+                    separate_assignment or 'assignee_account_id' in payload
+                ):
+                    return
+
+            if separate_assignment:
+                if self.work_item is not current:
+                    return
+                response = await application.api.assign_work_item(work_item_key, account_id)
+                if response.success:
+                    payload = {**payload, 'assignee_account_id': account_id}
+                    work_item_updated_successfully = True
+                else:
+                    assignment_failed = True
+                    prefix = 'Other fields were saved. ' if work_item_updated_successfully else ''
+                    self.notify(
+                        f'{prefix}Assignee was not changed. {response.error or "Check Jira permissions."}',
+                        severity='error',
+                        title=work_item_key,
+                    )
+
+            if self.work_item is not current:
+                return
+            if transition_id and not assignment_failed:
                 response = await application.api.transition_work_item_status(
-                    self.work_item.key, str(transition_id)
+                    work_item_key, transition_id
                 )
                 if not response.success:
                     self.notify(
@@ -511,48 +524,56 @@ class WorkItemFields(FieldEditing):
                         title=work_item_key,
                     )
                 else:
-                    work_item_was_updated = True
                     work_item_transitioned_successfully = True
 
-            if not work_item_was_updated:
+            if not (work_item_updated_successfully or work_item_transitioned_successfully):
+                return
+            if self.work_item is not current:
                 return
 
-            self.has_pending_changes = False
-
-            if not self.work_item or not self.work_item.key:
+            updated = await self._reload_work_item(work_item_key)
+            if self.work_item is not current:
+                return
+            if updated is None:
+                self.notify(
+                    'Jira accepted changes but the work item could not be reloaded. Check it before retrying.',
+                    severity='warning',
+                    title=work_item_key,
+                )
                 return
 
-            work_item_key = self.work_item.key
-            work_item_fields_response = await application.api.get_work_item(
-                work_item_id_or_key=work_item_key
+            changed_fields = self._normalize_changed_fields(
+                payload, work_item_transitioned_successfully
             )
-            if work_item_fields_response.success and work_item_fields_response.result:
-                updated_work_item = work_item_fields_response.result.work_items[0]
-                changed_fields = self._normalize_changed_fields(
-                    payload, work_item_requires_transition
+            await self._update_work_item_field_values(
+                updated, changed_fields, submitted_assignee=submitted_assignee
+            )
+            self.post_message(WorkItemUpdated(updated))
+            # Failed operations and edits made during the save may still be pending.
+            self._schedule_pending_changes_indicator_update()
+            if assignment_failed:
+                return
+            if 'assignee_account_id' in payload and work_item_assignee_has_changed(
+                updated.assignee, payload['assignee_account_id']
+            ):
+                self.notify(
+                    'The reloaded Assignee differs from your selection. Check the work item before retrying.',
+                    severity='warning',
+                    title=work_item_key,
                 )
-
-                self._notify_work_item_save_success(
-                    work_item_key=work_item_key,
-                    work_item_updated_successfully=work_item_updated_successfully,
-                    work_item_transitioned_successfully=work_item_transitioned_successfully,
-                    transitioned_status_name=updated_work_item.status.name,
-                )
-
-                await self._update_work_item_field_values(updated_work_item, changed_fields)
-
-                self.post_message(WorkItemUpdated(updated_work_item))
-            else:
-                self._notify_work_item_save_success(
-                    work_item_key=work_item_key,
-                    work_item_updated_successfully=work_item_updated_successfully,
-                    work_item_transitioned_successfully=work_item_transitioned_successfully,
-                )
+                return
+            self._notify_work_item_save_success(
+                work_item_key=work_item_key,
+                work_item_updated_successfully=work_item_updated_successfully,
+                work_item_transitioned_successfully=work_item_transitioned_successfully,
+                transitioned_status_name=updated.status.name if updated.status else None,
+            )
         finally:
             self._save_in_progress = False
-            self._update_pending_changes_footer()
-            if self.has_pending_changes:
-                self.pending_changes_button.disabled = False
+            if self._form_available:
+                self._update_pending_changes_footer()
+                if self.has_pending_changes:
+                    self.pending_changes_button.disabled = False
 
     @staticmethod
     def _determine_editable_fields(work_item: JiraWorkItem) -> dict:
@@ -582,13 +603,15 @@ class WorkItemFields(FieldEditing):
                     and work_item.work_item_type is not None
                     and work_item.work_item_type.hierarchy_level == 1
                 )
-                editable_fields[metadata.get('key')] = not locked_parent and 'set' in metadata.get(
-                    'operations', {}
+                # The editmeta map already identifies each built-in field.
+                # Jira need not repeat that ID in a nested "key" property.
+                editable_fields[field_id] = not locked_parent and 'set' in (
+                    metadata.get('operations') or ()
                 )
 
         for field_id, field_meta in fields.items():
             if field_id.startswith('customfield_') and field_id not in editable_fields:
-                editable_fields[field_id] = 'set' in field_meta.get('operations', {})
+                editable_fields[field_id] = 'set' in (field_meta.get('operations') or ())
 
         return editable_fields
 
@@ -602,16 +625,17 @@ class WorkItemFields(FieldEditing):
         selectable_users: list[tuple[str, str]] = []
         for user in users or []:
             if user.account_id:
-                selectable_users.append((user.display_name, user.account_id))
+                selectable_users.append((user.display_name or user.account_id, user.account_id))
                 assignable_users.add(user.account_id)
 
         if not selectable_users and default_assignable_users:
-            selectable_users = default_assignable_users
+            selectable_users = list(default_assignable_users)
             for selectable_user in selectable_users:
                 assignable_users.add(selectable_user[1])
 
-        if current_assignee and current_assignee.account_id not in assignable_users:
-            selectable_users.append((current_assignee.display_name, current_assignee.account_id))
+        current = FieldEditing._get_current_assignee_option(current_assignee)
+        if current and current[1] not in assignable_users:
+            selectable_users.append(current)
 
         return selectable_users
 
@@ -674,27 +698,51 @@ class WorkItemFields(FieldEditing):
         work_item_key: str,
         current_assignee: JiraUser | None = None,
         field_is_editable: bool | None = None,
+        *,
+        submitted_assignee: str | None = None,
     ) -> None:
         application = cast('JiraApp', self.app)
 
-        response: APIControllerResponse = (
-            await application.api.search_users_assignable_to_work_item(work_item_key=work_item_key)
-        )
+        item = self._current_work_item_for_key(work_item_key)
+        if item is None:
+            return
+        separate_assignment = 'assignee' not in (item.get_edit_metadata() or {})
+        lookup = application.api.search_users_assignable_to_work_item(work_item_key=work_item_key)
+        if separate_assignment:
+            response, denied = await asyncio.gather(
+                lookup, application.api.validate_assignment_permissions(work_item_key)
+            )
+            field_is_editable = denied is None
+        else:
+            response = await lookup
 
-        if self.work_item and self.work_item.key != work_item_key:
+        if self._current_work_item_for_key(work_item_key) is not item:
             return
 
+        self.assignee_field_container.display = (
+            not separate_assignment or bool(field_is_editable) or current_assignee is not None
+        )
+        # Reuse this response for custom user pickers on the same form.
+        self._assignable_users = response.result if response.success else None
         selectable_users: list[tuple[str, str]] = self._generate_assignable_users_for_dropdown(
-            response.result,
+            self._assignable_users,
             current_assignee,
             self.available_users,
         )
 
+        selection = self.assignee_selector.selection or UNASSIGNED_VALUE
         self._apply_assignable_users_options(
             selectable_users,
             current_assignee=current_assignee,
             field_is_editable=field_is_editable,
         )
+        if (
+            submitted_assignee is not None
+            and selection != submitted_assignee
+            and self.assignee_selector.update_enabled
+            and (not selection or any(value == selection for _, value in selectable_users))
+        ):
+            self.assignee_selector.value = selection
 
     async def _retrieve_applicable_status_codes(
         self,
@@ -702,10 +750,15 @@ class WorkItemFields(FieldEditing):
         current_status_name: str | None = None,
         current_status_id: str | None = None,
     ) -> None:
+        item = self._current_work_item_for_key(work_item_key)
+        if item is None:
+            return
         application = cast('JiraApp', self.app)
         response: APIControllerResponse = await application.api.transitions(work_item_key)
+        if self._current_work_item_for_key(work_item_key) is not item:
+            return
 
-        if not response.success or not response.result or not response.result:
+        if not response.success or not response.result:
             # No transitions available - disable the selector to make it read-only
             self._disable_status_selector(
                 current_status_name=current_status_name,
@@ -811,6 +864,7 @@ class WorkItemFields(FieldEditing):
         if not self.is_mounted:
             return
 
+        self._assignable_users = None
         if self._current_loading_worker is not None:
             self._current_loading_worker.cancel()
             self._current_loading_worker = None
@@ -877,7 +931,11 @@ class WorkItemFields(FieldEditing):
 
     def _current_work_item_for_key(self, work_item_key: str) -> JiraWorkItem | None:
         current_work_item = self.work_item
-        if current_work_item is None or current_work_item.key != work_item_key:
+        if (
+            not self._form_available
+            or current_work_item is None
+            or current_work_item.key != work_item_key
+        ):
             return None
         return current_work_item
 
@@ -984,6 +1042,8 @@ class WorkItemFields(FieldEditing):
 
         self._loading_form = True
         await asyncio.sleep(0)
+        if self._current_work_item_for_key(work_item_key) is not work_item:
+            return
 
         editable_fields: dict = self._determine_editable_fields(work_item)
         edit_meta_fields = work_item.edit_meta.get('fields', {}) if work_item.edit_meta else {}
@@ -1060,8 +1120,7 @@ class WorkItemFields(FieldEditing):
                 self.work_item_due_date_field.jira_field_key, False
             )
 
-            if work_item.priority:
-                self._setup_priority_selector(work_item.edit_meta, work_item.priority)
+            self._setup_priority_selector(work_item)
 
             self._setup_time_tracking(work_item)
 
@@ -1074,11 +1133,9 @@ class WorkItemFields(FieldEditing):
         ]
         setup_tasks.extend(async_setup_tasks)
         await asyncio.gather(*setup_tasks)
-        self._update_static_field_tooltips(work_item)
-
-        if not self.work_item or self.work_item.key != work_item_key:
+        if self._current_work_item_for_key(work_item_key) is not work_item:
             return
-
+        self._update_static_field_tooltips(work_item)
         self._current_loading_worker = None
 
         with self.app.batch_update():
@@ -1238,11 +1295,7 @@ class WorkItemFields(FieldEditing):
             with self.app.batch_update():
                 self.dynamic_fields_widgets_container.display = True
 
-            await self._refresh_dynamic_widgets_metadata_and_options(
-                fields_data,
-                current_values,
-                editable_fields,
-            )
+            self._refresh_dynamic_widget_metadata(fields_data)
             await self._update_dynamic_widgets_values(work_item, editable_fields)
             self._sync_dynamic_fields_section_visibility()
             self._schedule_field_spacing_refresh()
@@ -1398,17 +1451,10 @@ class WorkItemFields(FieldEditing):
         # Yield once so newly mounted dynamic widgets can complete their compose cycle.
         await asyncio.sleep(0)
 
-        application = cast('JiraApp', self.app)
-        user_picker_widgets = self.dynamic_fields_widgets_container.query(UserPicker)
-
-        if not user_picker_widgets:
+        if self._current_work_item_for_key(work_item.key) is None:
             return
 
-        response: APIControllerResponse = (
-            await application.api.search_users_assignable_to_work_item(work_item_key=work_item.key)
-        )
-
-        for user_picker in user_picker_widgets:
+        for user_picker in self.dynamic_fields_widgets_container.query(UserPicker):
             max_retries = 10
             for _ in range(max_retries):
                 try:
@@ -1424,26 +1470,17 @@ class WorkItemFields(FieldEditing):
             field_editable = editable_fields.get(user_picker.jira_field_key)
 
             selectable_users: list[tuple[str, str]] = self._generate_assignable_users_for_dropdown(
-                response.result,
+                self._assignable_users,
                 None,
                 self.available_users,
             )
 
             if selectable_users:
                 if current_user_value:
-                    user_ids = [user[1] for user in selectable_users]
-                    if current_user_value not in user_ids:
-                        for user in response.result or []:
-                            if user.account_id == current_user_value:
-                                selectable_users.append((user.display_name, user.account_id))
-                                break
-                        else:
-                            selectable_users.append(
-                                (
-                                    current_user_display_name or current_user_value,
-                                    current_user_value,
-                                )
-                            )
+                    if all(value != current_user_value for _, value in selectable_users):
+                        selectable_users.append(
+                            (current_user_display_name or current_user_value, current_user_value)
+                        )
 
                 user_picker.set_user_options_state(
                     selectable_users,

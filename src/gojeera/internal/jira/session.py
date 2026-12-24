@@ -444,8 +444,12 @@ class ControllerSession:
     def _filter_and_sort_jira_users(
         self, users_data: list[dict[str, Any]], *, active: bool | None
     ) -> list[JiraUser]:
-        if active is not None:
-            users_data = [item for item in users_data if item.get('active') == active]
+        # Match the user model's default for compact Jira user records.
+        users_data = [
+            item
+            for item in users_data
+            if item.get('accountId') and (active is None or item.get('active', True) == active)
+        ]
 
         return sorted(
             self._build_jira_users(users_data),
@@ -810,11 +814,13 @@ class ControllerSession:
                 extra={'work_item_key_or_id': work_item_key_or_id},
             )
 
-        permissions = response.get('permissions', {})
+        permissions = response.get('permissions') if isinstance(response, dict) else None
         missing_permissions = [
             permission
             for permission in required_permissions
-            if not permissions.get(permission, {}).get('havePermission', False)
+            if not isinstance(permissions, dict)
+            or not isinstance(permissions.get(permission), dict)
+            or permissions[permission].get('havePermission') is not True
         ]
         if missing_permissions:
             return APIControllerResponse(

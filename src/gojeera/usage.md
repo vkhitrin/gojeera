@@ -299,9 +299,17 @@ gojeera supports Jira's time tracking features:
 
 Shows and allows editing of work item fields:
 
-- **Basic fields**: Status, Priority, Labels, Due Date, etc.
+- **Basic fields**: Status, Priority, Assignee, Labels, Due Date, etc.
 - **Time Tracking**: Original estimate, time spent, remaining estimate
 - **Custom fields**: Configurable via `enable_updating_additional_fields`
+
+Open **Assignee**, select a user or **Unassigned**, and press `Ctrl+S`
+to save. The list comes from Jira for the current work item. If Jira
+omits Assignee from the edit form, gojeera checks your **Assign Issues**
+permission and saves the assignment separately when allowed.
+
+If Jira hides users’ email addresses, set `ignore_users_without_email: false`
+in your configuration to include those users in the list.
 
 ## Creating and Editing Work Items
 

@@ -1202,6 +1202,7 @@ class JiraApp(WorkspaceMixin, App):
         )
 
     async def _initialize_startup_context(self) -> None:
+        initial_server = self.atlassian_context.server_info
         server_info_coroutine = self.api.server_info()
         global_settings_coroutine = self.api.global_settings()
         user_info_coroutine = (
@@ -1227,8 +1228,9 @@ class JiraApp(WorkspaceMixin, App):
                 extra=build_log_extra({'error': str(server_info_result)}),
             )
         elif server_info_result.success and server_info_result.result:
-            server_info = server_info_result.result
-            self.atlassian_context.server_info = server_info
+            # Debug can refresh the deployment while the other startup calls are pending.
+            if self.atlassian_context.server_info is initial_server:
+                self.atlassian_context.server_info = server_info_result.result
         else:
             self.logger.warning(
                 'Failed to fetch server info',

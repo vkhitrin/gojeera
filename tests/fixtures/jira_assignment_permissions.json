@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "BROWSE_PROJECTS": {
+      "havePermission": true
+    },
+    "ASSIGN_ISSUES": {
+      "havePermission": true
+    }
+  }
+}

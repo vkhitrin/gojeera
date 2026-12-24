@@ -1,0 +1,37 @@
+{
+  "fields": {
+    "customfield_17417": {
+      "id": 124,
+      "value": "Retired"
+    }
+  },
+  "editmeta": {
+    "fields": {
+      "priority": {
+        "allowedValues": [
+          {
+            "id": 1,
+            "name": "Highest"
+          }
+        ]
+      },
+      "customfield_17417": {
+        "name": "Region",
+        "required": true,
+        "schema": {
+          "type": "option",
+          "custom": "com.atlassian.jira.plugin.system.customfieldtypes:select"
+        },
+        "operations": [
+          "set"
+        ],
+        "allowedValues": [
+          {
+            "id": 123,
+            "value": "New"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -101,7 +101,8 @@ async def test_command_palette_ignores_whitespace_only_query_changes(
         assert isinstance(app.screen, ExtendedPalette)
         palette = app.screen
         app.action_show_jql_filters_palette()
-        await pilot.pause()
+        # Finish the initial provider search before measuring input-triggered updates.
+        await wait_until(lambda: not palette.query_one(CommandList).loading)
 
         assert len(palette._providers) == 1
         assert isinstance(palette._providers[0], JQLFiltersProvider)
@@ -156,7 +157,11 @@ async def test_jql_filter_limit_warning_is_rendered_below_results(
         assert warning.display
         assert warning.has_class('--prepared')
         await wait_until(
-            lambda: command_list.option_count == 100 and warning.has_class('--active'),
+            lambda: (
+                command_list.option_count == 100
+                and warning.has_class('--active')
+                and command_list.region.height > 0
+            ),
             timeout=3.0,
         )
 
@@ -199,6 +204,7 @@ async def test_jql_filter_limit_warning_is_rendered_below_results(
             lambda: (
                 directly_opened_list.option_count == 100
                 and directly_opened_warning.has_class('--active')
+                and directly_opened_list.region.height > 0
             ),
             timeout=3.0,
         )

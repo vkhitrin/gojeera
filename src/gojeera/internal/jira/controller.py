@@ -37,6 +37,7 @@ from gojeera.internal.models.work_items import (
 from gojeera.internal.store.cache import (
     run_cache_io,
 )
+from gojeera.utils.atlassian_site import normalize_cloud_base_url
 from gojeera.utils.data.mappings import get_nested
 
 ATTACHMENT_MAXIMUM_FILE_SIZE_IN_BYTES = 10485760
@@ -232,13 +233,31 @@ class APIController(SearchController):
             response: dict = await self.client.server_info()
         except Exception as e:
             return self._server_information_error_response(e)
+        # A failed or partial response must not seed the deployment cache.
+        try:
+            if (
+                not isinstance(response, dict)
+                or response.get('errors')
+                or response.get('errorMessages')
+                or not isinstance(response.get('deploymentType'), (str, type(None)))
+                or (
+                    (response.get('deploymentType') or '').strip().casefold() == 'cloud'
+                    and not normalize_cloud_base_url(response.get('baseUrl'))
+                )
+            ):
+                raise ValueError
+            build_number = int(response.get('buildNumber', 0))
+        except (TypeError, ValueError, OverflowError):
+            return self._server_information_error_response(
+                ValueError('Invalid Jira server information.')
+            )
         server_info = JiraServerInfo(
             base_url=str(response.get('baseUrl', '')),
             display_url_servicedesk_help_center=response.get('displayUrlServicedeskHelpCenter'),
             display_url_confluence=response.get('displayUrlConfluence'),
             version=str(response.get('version', '')),
             deployment_type=response.get('deploymentType'),
-            build_number=int(response.get('buildNumber', 0)),
+            build_number=build_number,
             build_date=str(response.get('buildDate', '')),
             server_time=response.get('serverTime'),
             server_title=str(response.get('serverTitle', '')),
@@ -310,6 +329,26 @@ class APIController(SearchController):
             exception_details: dict = self._extract_exception_details(e)
             return APIControllerResponse(success=False, error=exception_details.get('message'))
         return APIControllerResponse(result=result)
+
+    async def validate_assignment_permissions(
+        self, work_item_key: str
+    ) -> APIControllerResponse | None:
+        """Jira may grant assignment independently of general issue editing."""
+        return await self.validate_work_item_permissions(
+            work_item_key, ['BROWSE_PROJECTS', 'ASSIGN_ISSUES'], action_name='assign issues'
+        )
+
+    async def assign_work_item(
+        self, work_item_key: str, account_id: str | None
+    ) -> APIControllerResponse:
+        """Recheck the issue permission before using the standalone assignment endpoint."""
+        if denied := await self.validate_assignment_permissions(work_item_key):
+            return denied
+        return await self._execute_void_api_operation(
+            self.client.assign_work_item(work_item_key, account_id),
+            error_message='Unable to assign work item',
+            extra={'work_item_key': work_item_key},
+        )
 
     async def update_work_item(
         self, work_item: JiraWorkItem, updates: dict
@@ -420,21 +459,17 @@ class APIController(SearchController):
                 )
 
         if 'assignee_account_id' in updates:
-            if meta_assignee := metadata_fields.get('assignee', {}):
-                if 'set' not in meta_assignee.get('operations', {}):
-                    raise UpdateWorkItemException(
-                        'The field assignee can not be updated for the selected work item.',
-                        extra={'work_item_key': work_item.key},
-                    )
-                assignee_account_id = updates.get('assignee_account_id')
-                fields_to_update[meta_assignee.get('key')] = [
-                    {'set': {'accountId': assignee_account_id} if assignee_account_id else None}
-                ]
-            else:
+            assignee_key = JiraWorkItemGenericFields.ASSIGNEE.value
+            meta_assignee = metadata_fields.get(assignee_key) or {}
+            if 'set' not in (meta_assignee.get('operations') or ()):
                 raise UpdateWorkItemException(
-                    'The field assignee_account_id can not be updated for the selected work item.',
+                    'The field assignee can not be updated for the selected work item.',
                     extra={'work_item_key': work_item.key},
                 )
+            assignee_account_id = updates['assignee_account_id']
+            fields_to_update[assignee_key] = [
+                {'set': {'accountId': assignee_account_id} if assignee_account_id else None}
+            ]
 
         if JiraWorkItemGenericFields.LABELS.value in updates:
             if meta_labels := metadata_fields.get(JiraWorkItemGenericFields.LABELS.value, {}):

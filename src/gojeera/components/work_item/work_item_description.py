@@ -243,7 +243,8 @@ class WorkItemInfoContainer(Container, can_focus=False):
                     title=current_work_item.key,
                     message='Updated successfully',
                 )
-                await self._apply_updated_work_item_info(current_work_item, updates)
+                if self.work_item is current_work_item:
+                    await self._apply_updated_work_item_info(current_work_item, updates)
             else:
                 application.logger.error(
                     'Failed to update the work item',

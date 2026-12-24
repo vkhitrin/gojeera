@@ -60,10 +60,14 @@ class WorkItemManualUpdateFieldKeys(Enum):
     WORK_ITEM_LINKS = 'issuelinks'
     ATTACHMENT = 'attachment'
     ASSIGNEE = 'assignee'
+    CREATED = 'created'
+    UPDATED = 'updated'
+    STATUS = 'status'
     PARENT = 'parent'
     SUMMARY = 'summary'
     PRIORITY = 'priority'
     RESOLUTION = 'resolution'
+    RESOLUTION_DATE = 'resolutiondate'
     TIME_TRACKING = 'timetracking'
     COMPONENTS = 'components'
     VERSIONS = 'versions'
@@ -428,6 +432,7 @@ class FieldLayout(Container, can_focus=False):
             app_getter=lambda: cast('JiraApp', self.app),
         )
         self._flagged_state: bool | None = None
+        self._pending_flag_saves: set[str] = set()
         self._pending_work_item_key_for_deferred_load: str | None = None
         self._deferred_fields_start_timer = None
         self._last_pending_changes_footer_state: tuple[bool, bool] | None = None
@@ -437,6 +442,11 @@ class FieldLayout(Container, can_focus=False):
     @property
     def help_anchor(self) -> str:
         return '#updating-work-items'
+
+    @property
+    def _form_available(self) -> bool:
+        # Textual can remove child controls before cancelling their parent's workers.
+        return self.is_running and self.is_attached and self.app.is_running
 
     @property
     def content_container(self) -> VerticalScroll:

@@ -18,7 +18,7 @@ FLAGGED_WORK_ITEM_KEYS = {'ENG-5'}
 
 def load_fixture(filename: str):
     fixture_path = Path(__file__).parents[1] / 'fixtures' / filename
-    with fixture_path.open() as f:
+    with fixture_path.open(encoding='utf-8') as f:
         return json.load(f)
 
 

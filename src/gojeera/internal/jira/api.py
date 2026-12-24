@@ -334,7 +334,7 @@ class JiraAPI(ProjectAPI):
         return cast(
             dict,
             await self._client.make_request(
-                method=httpx.AsyncClient.post, url='search/jql', data=json.dumps(payload)
+                method=httpx.AsyncClient.post, url='search/jql', content=json.dumps(payload)
             ),
         )
 
@@ -401,7 +401,7 @@ class JiraAPI(ProjectAPI):
             await self._client.make_request(
                 method=httpx.AsyncClient.post,
                 url='jql/parse',
-                data=json.dumps(payload),
+                content=json.dumps(payload),
             ),
         )
 
@@ -821,6 +821,14 @@ class JiraAPI(ProjectAPI):
             ),
         )
 
+    async def assign_work_item(self, work_item_key: str, account_id: str | None) -> None:
+        """Assign or clear an issue using Jira's separate assignment operation."""
+        await self._client.make_request(
+            method=httpx.AsyncClient.put,
+            url=f'issue/{work_item_key}/assignee',
+            json={'accountId': account_id},
+        )
+
     async def update_work_item(
         self,
         work_item_id_or_key: str,
@@ -855,7 +863,7 @@ class JiraAPI(ProjectAPI):
             await self._client.make_request(
                 method=httpx.AsyncClient.put,
                 url=f'issue/{work_item_id_or_key}',
-                data=json.dumps(data),
+                content=json.dumps(data),
                 params=params,
             ),
         )

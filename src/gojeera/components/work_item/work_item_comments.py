@@ -1,6 +1,7 @@
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC
+from functools import partial
 import logging
 from typing import TYPE_CHECKING, Any, cast
 import webbrowser
@@ -76,16 +77,7 @@ def _apply_comment_body_override(
 ) -> WorkItemComment:
     if not comment_body_markdown:
         return comment
-    return WorkItemComment(
-        id=comment.id,
-        author=comment.author,
-        created=comment.created,
-        updated=comment.updated,
-        update_author=comment.update_author,
-        body=comment_body_markdown,
-        rendered_body=None,
-        jsd_public=comment.jsd_public,
-    )
+    return replace(comment, body=comment_body_markdown, rendered_body=None)
 
 
 def _resolve_comment_screen_result(
@@ -341,34 +333,18 @@ class CommentContainer(Vertical, can_focus=False):
         if comment is None:
             return
 
-        current = self.parent
-        while current is not None:
-            if isinstance(current, WorkItemCommentsWidget):
-                current.comments = _apply_comment_result_to_collection(
-                    current.comments,
-                    comment,
-                    'edit',
-                )
-                break
-            current = current.parent
+        widget = cast('JiraApp', self.app).comments_for_work_item(self._work_item_key)
+        if widget is not None:
+            widget.comments = _apply_comment_result_to_collection(widget.comments, comment, 'edit')
 
     def handle_delete_choice(self, result: bool | None) -> None:
         if result and self._work_item_key and self._comment_id:
             self.run_worker(self.delete_comment(self._work_item_key, self._comment_id))
 
     def _update_comments_after_delete(self) -> None:
-        current = self.parent
-        while current is not None:
-            if isinstance(current, WorkItemCommentsWidget):
-                if current.comments:
-                    updated_comments: list[WorkItemComment] = []
-                    for comment in current.comments:
-                        if comment.id == self._comment_id:
-                            continue
-                        updated_comments.append(comment)
-                    current.comments = updated_comments
-                break
-            current = current.parent
+        widget = cast('JiraApp', self.app).comments_for_work_item(self._work_item_key)
+        if widget is not None and widget.comments:
+            widget.comments = [item for item in widget.comments if item.id != self._comment_id]
 
     async def delete_comment(self, work_item_key: str, comment_id: str) -> None:
         """Delete a comment associated with the work item.
@@ -648,19 +624,24 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
         self.loading = loading
         self.content_container.loading = loading
 
-    def save_comment(self, result: dict[str, object] | str | None) -> None:
+    def save_comment(
+        self, result: dict[str, object] | str | None, *, work_item_key: str | None = None
+    ) -> None:
+        work_item_key = work_item_key or self.work_item_key
         comment = _handle_comment_screen_result(
             self,
             result,
-            work_item_key=self.work_item_key,
-            success_message='Comment added successfully' if self.work_item_key else None,
+            work_item_key=work_item_key,
+            success_message='Comment added successfully' if work_item_key else None,
         )
         if comment is None:
             return
-        if self.work_item_key:
-            application = cast('JiraApp', self.app)
-            application.adjust_loaded_comment_total(self.work_item_key, 1)
-        self.comments = _apply_comment_result_to_collection(self.comments, comment, 'new')
+        application = cast('JiraApp', self.app)
+        widget = application.comments_for_work_item(work_item_key)
+        if widget is not None:
+            if work_item_key:
+                application.adjust_loaded_comment_total(work_item_key, 1)
+            widget.comments = _apply_comment_result_to_collection(widget.comments, comment, 'new')
 
     def action_add_comment(self) -> None:
         if self.work_item_key:
@@ -719,7 +700,9 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
         from gojeera.components.screens.editing.comment_screen import CommentScreen
 
         permission_response = await self._get_add_comment_permission(work_item_key)
-        if permission_response is not None and not permission_response.success:
+        if self.work_item_key != work_item_key or (
+            permission_response is not None and not permission_response.success
+        ):
             return
 
         await self.app.push_screen(
@@ -728,7 +711,7 @@ class WorkItemCommentsWidget(Vertical, can_focus=False):
                 work_item_key=work_item_key,
                 work_item_is_service_desk=self.work_item_is_service_desk,
             ),
-            self.save_comment,
+            partial(self.save_comment, work_item_key=work_item_key),
         )
 
     def focus_comment_by_id(self, comment_id: str) -> None:

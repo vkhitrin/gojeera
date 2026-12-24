@@ -1,0 +1,16 @@
+[
+  {
+    "accountId": "ENG-1",
+    "displayName": "Available"
+  },
+  {
+    "accountId": "inactive",
+    "displayName": "Inactive",
+    "active": false
+  },
+  {
+    "accountId": null,
+    "displayName": "Unknown",
+    "active": true
+  }
+]

@@ -1080,25 +1080,20 @@ class SearchController(ControllerSession):
             instance of `APIControllerResponse` with the `error` message.
         """
 
-        project_key = work_item_key.split('-')[0] if work_item_key else None
-
         if not _coalesced:
-            refresh = lambda: self.search_users_assignable_to_work_item(
-                work_item_key,
-                query,
-                active,
-                _coalesced=True,
-            )
-            return await self._assignable_users_cached_or_coalesced(
-                cache_key=(
+            # Jira can return different assignees for two issues in the same
+            # project. Share only concurrent requests for this exact issue.
+            return await self._coalesce_request(
+                (
                     'assignable-work-item-users',
                     work_item_key.casefold(),
                     (query or '').casefold(),
                     active,
                 ),
-                project_key=project_key,
-                query=query,
-                refresh=refresh,
+                lambda: self.search_users_assignable_to_work_item(
+                    work_item_key, query, active, _coalesced=True
+                ),
+                cancel_when_unobserved=True,
             )
 
         try:
@@ -1121,12 +1116,9 @@ class SearchController(ControllerSession):
             )
             return APIControllerResponse(success=False, error=exception_details.get('message'))
 
-        sorted_users = self._filter_and_sort_jira_users(response, active=active)
-
-        if not query and project_key:
-            await run_cache_io(lambda: self.cache.set_project_users(project_key, sorted_users))
-
-        return APIControllerResponse(result=sorted_users)
+        return APIControllerResponse(
+            result=self._filter_and_sort_jira_users(response, active=active)
+        )
 
     async def search_users_assignable_to_projects(
         self,

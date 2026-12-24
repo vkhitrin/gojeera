@@ -3,6 +3,7 @@ import threading
 from typing import Any, cast
 
 from gojeera.components.widgets_factory_utils import (
+    AllowedValuesParser,
     DynamicFieldWrapper,
     FieldMetadata,
     map_field_to_widget,
@@ -28,6 +29,28 @@ VISIBLE_ADF_VALUE = {
         }
     ],
 }
+
+
+def test_existing_select_values_keep_their_id_even_when_the_label_is_reused():
+    allowed = [{'id': 23, 'name': 'Team'}]
+    options, selected = AllowedValuesParser.selection_options(allowed, {'id': 42, 'value': 'Team'})
+    assert options == [('Team', '23'), ('Team (42)', '42')]
+    assert selected == '42'
+    assert AllowedValuesParser.selection_options(
+        None, {'languageCode': 'en_US', 'displayName': 'English'}
+    ) == ([('English', 'en_US')], 'en_US')
+
+
+def test_existing_multiselect_values_keep_distinct_ids_when_missing_from_allowed_choices():
+    allowed = [{'id': 'new', 'name': 'Team'}]
+    current = [{'id': 'old', 'value': 'Team'}, {'id': 42, 'name': 'Engineering'}]
+    options, selection = AllowedValuesParser.multi_select_options(allowed, current)
+    assert selection == ['old', '42']
+    assert dict(options) == {'Team': 'new', 'Team (old)': 'old', 'Engineering': '42'}
+    create_options, _ = AllowedValuesParser.multi_select_options(
+        allowed, current, mode=FieldMode.CREATE
+    )
+    assert create_options == [('Team', 'new')]
 
 
 def test_service_desk_customer_organizations_field_maps_to_multiselect():

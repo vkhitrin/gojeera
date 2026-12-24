@@ -281,7 +281,7 @@ class FieldMetadata:
         self.allowed_values: list[dict] = raw_metadata.get('allowedValues', [])
         self.has_default: bool = raw_metadata.get('hasDefaultValue', False)
         self.default_value: dict | None = raw_metadata.get('defaultValue')
-        self.operations: list[str] = raw_metadata.get('operations', [])
+        self.operations: list[str] = raw_metadata.get('operations') or []
 
     @property
     def is_labels_array(self) -> bool:
@@ -293,7 +293,8 @@ class FieldMetadata:
 
     def selection_default(self, initial_value: Any) -> tuple[bool, Any]:
         if self.has_default and self.default_value:
-            return False, self.default_value.get('id', Select.NULL)
+            default_id = self.default_value.get('id')
+            return False, str(default_id) if default_id is not None else Select.NULL
         return True, initial_value
 
     @property
@@ -340,7 +341,7 @@ class AllowedValuesParser:
     """
 
     @staticmethod
-    def parse_options(allowed_values: list[dict]) -> list[tuple[str, str]]:
+    def parse_options(allowed_values: list[Any] | None) -> list[tuple[str, str]]:
         """
         Parse allowedValues into Select-compatible options.
 
@@ -352,18 +353,76 @@ class AllowedValuesParser:
         """
         options: list[tuple[str, str]] = []
 
-        if not allowed_values:
+        if not isinstance(allowed_values, list):
             return options
         for value in allowed_values:
+            if not isinstance(value, dict):
+                continue
             if 'languageCode' in value and 'displayName' in value:
                 display_value = value.get('displayName', '')
                 value_id = value.get('languageCode', '')
             else:
                 display_value = value.get('name') or value.get('value', '')
                 value_id = value.get('id', '')
-            if display_value and value_id:
-                options.append((display_value, value_id))
+            if display_value and value_id is not None and value_id != '':
+                options.append((str(display_value), str(value_id)))
         return options
+
+    @staticmethod
+    def selection_options(
+        allowed_values: list[dict] | None, current_value: Any
+    ) -> tuple[list[tuple[str, str]], str | None]:
+        """Keep the stored ID selectable even when Jira has retired its option."""
+        options, selected = AllowedValuesParser.multi_select_options(
+            allowed_values, [current_value] if current_value is not None else []
+        )
+        return options, selected[0] if selected else None
+
+    @staticmethod
+    def multi_select_options(
+        allowed_values: list[dict] | None,
+        current_values: list[Any] | None,
+        *,
+        mode: FieldMode = FieldMode.UPDATE,
+    ) -> tuple[list[tuple[str, str]], list[str]]:
+        """Preserve existing Jira tags even when allowedValues is absent or incomplete."""
+        options = AllowedValuesParser.parse_options(allowed_values)
+        names = {key: name for name, key in options}
+        ids = dict(options)
+        selected = []
+        for item in current_values or []:
+            if isinstance(item, dict):
+                name = str(
+                    item.get('name')
+                    or item.get('value')
+                    or item.get('displayName')
+                    or item.get('title')
+                    or ''
+                )
+                key = item.get('id', item.get('languageCode', ids.get(name)))
+            elif isinstance(item, (str, int)):
+                name = str(item)
+                key = name if name in names else ids.get(name, name)
+            else:
+                key = getattr(item, 'id', None)
+                name = getattr(item, 'name', '')
+            if key is None or key == '':
+                continue
+            key = str(key)
+            selected.append(key)
+            if mode == FieldMode.UPDATE:
+                names.setdefault(key, name or key)
+
+        # Textual tags are keyed by their label. A renamed or retired choice
+        # can share its label with a new one but must keep its original ID.
+        labels: set[str] = set()
+        options = []
+        for key, name in names.items():
+            while name in labels:
+                name = f'{name} ({key})'
+            labels.add(name)
+            options.append((name, key))
+        return options, selected
 
 
 class WidgetBuilder:
@@ -406,16 +465,6 @@ class WidgetBuilder:
         if current_value is None:
             return ''
         return str(current_value) if current_value else ''
-
-    @staticmethod
-    def _extract_update_identifier(current_value: Any, *, key: str = 'id') -> str | None:
-        if not current_value:
-            return None
-        if isinstance(current_value, dict):
-            return current_value.get(key)
-        if isinstance(current_value, str):
-            return current_value
-        return None
 
     @staticmethod
     def _extract_user_account_id(current_value: Any) -> str | None:
@@ -586,41 +635,31 @@ class WidgetBuilder:
     def build_selection(
         mode: FieldMode,
         metadata: FieldMetadata,
-        options: list[tuple[str, str]],
-        initial_value: Any = Select.NULL,
-        current_value: str | None = None,
+        current_value: Any = None,
     ) -> Widget:
         def create_widget():
-            allow_blank, init_val = metadata.selection_default(initial_value)
-
-            if mode == FieldMode.CREATE and current_value is not None:
-                init_val = WidgetBuilder._resolve_option_value_id(current_value, options)
-                if init_val is None:
-                    init_val = Select.NULL
-
-            return WidgetBuilder._build_mode_widget(
-                mode,
-                create_factory=lambda: SelectionWidget(
-                    mode=mode,
-                    field_id=metadata.field_id,
+            if mode == FieldMode.UPDATE:
+                options, selected = AllowedValuesParser.selection_options(
+                    metadata.allowed_values, current_value
+                )
+                return SelectionWidget(
+                    **WidgetBuilder._field_kwargs(metadata, mode=mode, original_value=selected),
                     options=options,
-                    title=metadata.name,
-                    required=metadata.required,
-                    initial_value=init_val,
-                    allow_blank=allow_blank
-                    and WidgetBuilder._selection_allows_blank(metadata, init_val),
-                    prompt='',
-                ),
-                update_factory=lambda: SelectionWidget(
-                    mode=mode,
-                    field_id=metadata.field_id,
-                    options=options,
-                    title=metadata.name,
-                    original_value=WidgetBuilder._extract_update_identifier(current_value),
-                    field_supports_update=metadata.supports_update,
-                    allow_blank=not metadata.required,
-                    prompt='',
-                ),
+                    allow_blank=not metadata.required or selected is None,
+                )
+
+            options = AllowedValuesParser.parse_options(metadata.allowed_values)
+            allow_blank, init_val = metadata.selection_default(Select.NULL)
+            if current_value is not None:
+                init_val = (
+                    WidgetBuilder._resolve_option_value_id(current_value, options) or Select.NULL
+                )
+            return SelectionWidget(
+                **WidgetBuilder._field_kwargs(metadata, mode=mode),
+                options=options,
+                initial_value=init_val,
+                allow_blank=allow_blank
+                and WidgetBuilder._selection_allows_blank(metadata, init_val),
             )
 
         return WidgetBuilder._wrap_dynamic_field(create_widget, metadata)
@@ -631,17 +670,11 @@ class WidgetBuilder:
         metadata: FieldMetadata,
         current_value: Any = None,
     ) -> Widget:
-        options = AllowedValuesParser.parse_options(metadata.allowed_values)
         if mode == FieldMode.CREATE and current_value is None:
             current_value = metadata.default_value
-        selected = WidgetBuilder._extract_update_identifier(current_value)
-        if selected and all(team_id != selected for _, team_id in options):
-            label = (
-                current_value.get('name') or current_value.get('title') or selected
-                if isinstance(current_value, dict)
-                else selected
-            )
-            options.append((str(label), selected))
+        options, selected = AllowedValuesParser.selection_options(
+            metadata.allowed_values, current_value
+        )
 
         def create_widget() -> AsyncSelectionWidget:
             async def load_team_options() -> list[tuple[str, str]]:
@@ -745,22 +778,9 @@ class WidgetBuilder:
         current_value: list[Any] | None = None,
     ) -> Widget:
         def create_widget():
-            options = AllowedValuesParser.parse_options(metadata.allowed_values or [])
-            name_to_id = dict(options)
-            current_ids = []
-            if current_value:
-                for item in current_value:
-                    if isinstance(item, dict):
-                        if 'id' in item:
-                            current_ids.append(str(item['id']))
-                        elif 'name' in item and str(item['name']) in name_to_id:
-                            current_ids.append(str(name_to_id[str(item['name'])]))
-                        elif 'value' in item and str(item['value']) in name_to_id:
-                            current_ids.append(str(name_to_id[str(item['value'])]))
-                    elif str(item) in name_to_id:
-                        current_ids.append(str(name_to_id[str(item)]))
-                    else:
-                        current_ids.append(str(item))
+            options, current_ids = AllowedValuesParser.multi_select_options(
+                metadata.allowed_values, current_value, mode=mode
+            )
 
             return WidgetBuilder._multi_select_for_mode(
                 mode,
@@ -856,10 +876,12 @@ def map_field_to_widget(
         elif custom_type == CustomFieldType.FLOAT.value:
             return builder.build_numeric(mode, metadata, current_value)
 
-        elif custom_type == CustomFieldType.SELECT.value:
-            if metadata.allowed_values:
-                options = AllowedValuesParser.parse_options(metadata.allowed_values)
-                return builder.build_selection(mode, metadata, options, current_value=current_value)
+        elif custom_type in (
+            CustomFieldType.SELECT.value,
+            CustomFieldType.SD_REQUEST_LANGUAGE.value,
+        ):
+            if metadata.allowed_values or mode == FieldMode.UPDATE:
+                return builder.build_selection(mode, metadata, current_value)
 
         elif custom_type == CustomFieldType.DATE_PICKER.value:
             return builder.build_date(mode, metadata, current_value)
@@ -881,11 +903,6 @@ def map_field_to_widget(
             CustomFieldType.SD_CUSTOMER_ORGANIZATIONS.value,
         ):
             return builder.build_multicheckboxes(mode, metadata, current_value)
-
-        elif custom_type == CustomFieldType.SD_REQUEST_LANGUAGE.value:
-            if metadata.allowed_values:
-                options = AllowedValuesParser.parse_options(metadata.allowed_values)
-                return builder.build_selection(mode, metadata, options, current_value=current_value)
 
         elif custom_type == CustomFieldType.GH_EPIC_LINK.value:
             return builder.build_text(mode, metadata, current_value)
@@ -932,8 +949,7 @@ def map_field_to_widget(
             return builder.build_multicheckboxes(mode, metadata, current_value)
 
         elif metadata.allowed_values:
-            options = AllowedValuesParser.parse_options(metadata.allowed_values)
-            return builder.build_selection(mode, metadata, options, current_value=current_value)
+            return builder.build_selection(mode, metadata, current_value)
 
         # Check if the current_value is an ADF document (dict with 'type': 'doc')
         # This handles fields like 'description' that contain ADF content

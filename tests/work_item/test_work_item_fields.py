@@ -1,9 +1,14 @@
+import asyncio
+from contextlib import asynccontextmanager
+from copy import deepcopy
 import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+from httpx import Response
 import pytest
+import respx
 from textual.widgets import Select
 
 from gojeera.app import JiraApp
@@ -12,8 +17,14 @@ from gojeera.components.work_item.work_item_fields import WorkItemFields
 from gojeera.internal.jira.controller import APIControllerResponse
 from gojeera.internal.jira.factories import WorkItemFactory
 from gojeera.internal.jira.work_item_permissions import VIEW_WATCHERS_PERMISSIONS
+from gojeera.internal.models.work_items import JiraWorkItemSearchResponse
 from gojeera.widgets.button_with_metadata import ButtonWithMetadata
 from gojeera.widgets.selection.async_selection import AsyncSelectionWidget
+from tests.support.jira_mocks import (
+    get_issue_by_key,
+    load_fixture,
+    mock_search_results_eng_3_issue_versions,
+)
 from tests.support.test_helpers import (
     choose_select_option,
     load_work_item_from_search,
@@ -141,9 +152,8 @@ def test_flag_button_refresh_runs_when_flagged_state_is_unknown(monkeypatch) -> 
     work_item.flagged = None
     fields_widget = WorkItemFields()
 
-    def fake_run_worker(coro, *, exclusive):
+    def fake_run_worker(coro, **kwargs):
         coro.close()
-        return SimpleNamespace(is_finished=False, exclusive=exclusive)
 
     run_worker = Mock(side_effect=fake_run_worker)
     monkeypatch.setattr(fields_widget, 'run_worker', run_worker)
@@ -151,7 +161,87 @@ def test_flag_button_refresh_runs_when_flagged_state_is_unknown(monkeypatch) -> 
     fields_widget._start_flag_button_state_refresh_if_needed(work_item)
 
     run_worker.assert_called_once()
-    assert run_worker.call_args.kwargs == {'exclusive': False}
+    assert run_worker.call_args.kwargs == {'group': 'work-item-flag', 'exclusive': True}
+
+
+@pytest.mark.parametrize('lookup_finishes', ['during_save', 'after_save'])
+async def test_initial_flag_lookup_survives_field_loading_and_respects_save(
+    search_results_app, monkeypatch, lookup_finishes
+):
+    app = search_results_app
+    lookup = asyncio.get_running_loop().create_future()
+    started = asyncio.Event()
+
+    async def read(key):
+        started.set()
+        return await lookup
+
+    async def save(item, flagged):
+        assert item.key == 'ENG-3' and flagged
+        if lookup_finishes == 'during_save':
+            lookup.set_result(APIControllerResponse(success=True, result=False))
+            await app.workers.wait_for_complete()
+            assert app.work_item_fields_widget.flag_button.disabled
+        return APIControllerResponse(success=True)
+
+    monkeypatch.setattr(app.api, 'get_work_item_flagged_state', read)
+    monkeypatch.setattr(app.api, 'set_work_item_flagged', save)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.load_work_item('ENG-3')
+        await asyncio.wait_for(started.wait(), timeout=3)
+        fields = app.work_item_fields_widget
+        await wait_until(lambda: not fields.is_loading, timeout=3)
+        assert not lookup.done()
+        await fields.toggle_work_item_flag()
+        if lookup_finishes == 'after_save':
+            lookup.set_result(APIControllerResponse(success=True, result=False))
+        await app.workers.wait_for_complete()
+        assert fields.work_item and fields.work_item.flagged
+        assert fields.flag_button.label == FLAGGED_GLYPH and not fields.flag_button.disabled
+
+
+@pytest.mark.parametrize(
+    'method', ['transitions', 'search_users_assignable_to_work_item', 'get_work_item_flagged_state']
+)
+async def test_form_ignores_responses_during_shutdown(search_results_app, monkeypatch, method):
+    from textual.widget import Widget
+    from textual.widgets._select import SelectOverlay
+    from textual.worker import get_current_worker
+
+    app = search_results_app
+    started = asyncio.get_running_loop().create_future()
+    release = asyncio.Event()
+
+    async def respond_during_shutdown(*args, **kwargs):
+        started.set_result(get_current_worker())
+        await release.wait()
+        return APIControllerResponse(result=True if method == 'get_work_item_flagged_state' else [])
+
+    class ReleaseOnClose(Widget):
+        async def on_unmount(self):
+            await wait_until(lambda: control.parent is None)
+            release.set()
+            await wait_until(lambda: worker.is_finished)
+
+    monkeypatch.setattr(app.api, method, respond_during_shutdown)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.load_work_item('ENG-3')
+        worker = await asyncio.wait_for(started, timeout=5)
+        fields = app.work_item_fields_widget
+        if method == 'get_work_item_flagged_state':
+            control = fields.flag_button
+            await wait_until(lambda: not fields.is_loading)
+        else:
+            selector = (
+                fields.work_item_status_selector
+                if method == 'transitions'
+                else fields.assignee_selector
+            )
+            control = selector.query_one(SelectOverlay)
+        await fields.mount(ReleaseOnClose())
+    assert release.is_set()
 
 
 def test_sync_watchers_action_displays_positive_watch_count(monkeypatch) -> None:
@@ -455,6 +545,191 @@ async def modify_assignee_field(pilot):
 
     assignee_selector.focus()
     await pilot.pause()
+
+
+@asynccontextmanager
+async def _assignee_editor(settings, user_info):
+    app = JiraApp(settings=settings, user_info=user_info)
+    async with app.run_test(size=(120, 50)) as pilot:
+        await open_work_item_and_view_fields(pilot)
+        fields = app.screen.query_one(WorkItemFields)
+        await wait_until(lambda: not fields.is_loading, timeout=3)
+        yield app, pilot, fields
+
+
+@pytest.mark.parametrize('change', ['assign', 'reassign', 'unassign'])
+@pytest.mark.parametrize('separate_assignment', [False, True])
+async def test_edit_assignee(
+    mock_configuration,
+    mock_user_info,
+    mock_search_results_project_fixture_args,
+    change,
+    separate_assignment,
+):
+    fixtures = mock_search_results_project_fixture_args
+    # Organizations is already selected but absent from Jira's allowedValues.
+    # Saving Assignee must leave that field untouched, including after discard.
+    mock_configuration.enable_updating_additional_fields = change == 'reassign'
+    original = get_issue_by_key(fixtures['mock_jira_search_with_results']['issues'], 'ENG-3')
+    if separate_assignment:
+        del original['editmeta']['fields']['assignee']
+    elif change == 'reassign':
+        original['editmeta']['fields']['assignee']['key'] = None
+    else:
+        del original['editmeta']['fields']['assignee']['key']
+    if change == 'assign':
+        original['fields']['assignee'] = None
+    target = None if change == 'unassign' else fixtures['mock_jira_users'][0]
+    updated = deepcopy(original)
+    updated['fields']['assignee'] = target
+    account_id = target['accountId'] if target else None
+
+    async with respx.mock:
+        permissions = respx.get(
+            path='/rest/api/3/mypermissions',
+            params={'issueKey': 'ENG-3', 'permissions': 'BROWSE_PROJECTS,ASSIGN_ISSUES'},
+        ).mock(return_value=Response(200, json=load_fixture('jira_assignment_permissions.json')))
+        mock_search_results_eng_3_issue_versions(fixtures, original, updated)
+        url = 'https://example.atlassian.acme.net/rest/api/3/issue/ENG-3'
+        if separate_assignment:
+            save = respx.put(f'{url}/assignee').mock(return_value=Response(204))
+            expected = {'accountId': account_id}
+        else:
+            save = respx.put(url, params={'returnIssue': 'true'}).mock(
+                return_value=Response(200, json=updated)
+            )
+            expected = {
+                'update': {'assignee': [{'set': {'accountId': account_id} if target else None}]}
+            }
+        async with _assignee_editor(mock_configuration, mock_user_info) as (app, pilot, fields):
+            selector = fields.assignee_selector
+            assert fields.assignee_field_container.display and not selector.disabled
+            assert len(fields.query('#updated')) == len(fields.query('#created')) == 1
+            assert permissions.call_count == int(separate_assignment)
+            assert not fields._build_payload_for_update()
+            results = app.search_results_list
+            initial = WorkItemFactory.create_work_item(original)
+            await results.watch_work_item_search_results(
+                JiraWorkItemSearchResponse(work_items=[initial])
+            )
+            selector.focus()
+            if change == 'reassign':
+                await pilot.press('enter', 'home', 'enter')
+                await wait_until(lambda: fields.has_pending_changes, timeout=3)
+                await pilot.press('ctrl+z')
+                await wait_until(lambda: not fields.has_pending_changes, timeout=3)
+                assert not fields._build_payload_for_update()
+            await pilot.press('enter', 'end' if target else 'home', 'enter')
+            await wait_until(lambda: fields.has_pending_changes, timeout=3)
+            assert selector.selection == account_id
+            await pilot.press('ctrl+s')
+            await app.workers.wait_for_complete()
+            assert save.call_count == 1
+            # Recheck before writing and after the reload. Permission may
+            # depend on whether the caller is still the current assignee.
+            assert permissions.call_count == (3 if separate_assignment else 0)
+            assert json.loads(save.calls[0].request.content) == expected
+            assert selector.original_value == selector.selection == account_id
+            assert not fields.has_pending_changes
+            await wait_until(
+                lambda: results.get_work_item_by_key('ENG-3') is not initial, timeout=3
+            )
+            saved = results.get_work_item_by_key('ENG-3')
+            assert saved and (saved.assignee.account_id if saved.assignee else None) == account_id
+
+
+async def test_assignee_edit_preserves_unlisted_and_empty_required_fields(
+    mock_configuration, mock_user_info, mock_search_results_project_fixture_args
+):
+    fixtures = mock_search_results_project_fixture_args
+    mock_configuration.enable_updating_additional_fields = True
+    issue = get_issue_by_key(fixtures['mock_jira_search_with_results']['issues'], 'ENG-3')
+    unlisted = load_fixture('jira_assignee_edit_fields.json')
+    issue['fields'].update(unlisted['fields'])
+    for name, metadata in unlisted['editmeta']['fields'].items():
+        issue['editmeta']['fields'].setdefault(name, {}).update(metadata)
+    refreshed = deepcopy(issue)
+    refreshed['fields']['customfield_17417'] = None
+    refreshed['editmeta']['fields']['priority']['operations'] = []
+
+    async with respx.mock:
+        mock_search_results_eng_3_issue_versions(fixtures, issue, refreshed)
+        async with _assignee_editor(mock_configuration, mock_user_info) as (_, _, fields):
+            region = fields.query_one('#customfield_17417', Select)
+            assert region.selection == '124'
+            assert fields.priority_selector.selection == issue['fields']['priority']['id']
+            assert not fields._build_payload_for_update()
+            await fields._refresh_work_item_fields()
+            assert region.selection is None
+            assert fields.priority_selector.disabled
+            fields.assignee_selector.value = ''
+            await wait_until(lambda: fields.has_pending_changes, timeout=3)
+            assert fields._build_payload_for_update() == {'assignee_account_id': None}
+
+
+@pytest.mark.parametrize('reload_result', ['empty', 'wrong_item', 'unchanged', 'new_edit'])
+async def test_assignment_reload_checks_the_saved_item_and_keeps_new_edits(
+    mock_configuration,
+    mock_user_info,
+    mock_jira_api_with_search_results,
+    monkeypatch,
+    reload_result,
+):
+    async with _assignee_editor(mock_configuration, mock_user_info) as (app, _, fields):
+        selector = fields.assignee_selector
+        original = selector.selection
+        updated = _create_eng3_work_item()
+        if reload_result == 'wrong_item':
+            updated.key = 'ENG-4'
+
+        async def reload_item(*, work_item_id_or_key):
+            assert work_item_id_or_key == 'ENG-3'
+            if reload_result == 'new_edit':
+                updated.assignee = None
+                selector.value = original
+            return APIControllerResponse(
+                result=JiraWorkItemSearchResponse(
+                    work_items=[] if reload_result == 'empty' else [updated]
+                )
+            )
+
+        save = AsyncMock(return_value=APIControllerResponse())
+        notify = Mock()
+        monkeypatch.setattr(app.api, 'update_work_item', save)
+        monkeypatch.setattr(app.api, 'get_work_item', reload_item)
+        monkeypatch.setattr(fields, 'notify', notify)
+        selector.value = ''
+        await wait_until(lambda: fields.has_pending_changes, timeout=3)
+        fields.action_save_work_item()
+        await app.workers.wait_for_complete()
+        save.assert_awaited_once()
+        assert fields.work_item and fields.work_item.key == 'ENG-3'
+        if reload_result == 'new_edit':
+            await wait_until(lambda: fields.has_pending_changes, timeout=3)
+            assert selector.original_value is None
+            assert fields._build_payload_for_update() == {'assignee_account_id': original}
+        else:
+            notify.assert_called_once()
+            assert notify.call_args.kwargs['severity'] == 'warning'
+
+
+async def test_failed_separate_assignment_keeps_only_unsaved_change(
+    mock_configuration, mock_user_info, mock_jira_api_with_saved_work_item_field_update, monkeypatch
+):
+    rejected = AsyncMock(return_value=APIControllerResponse(success=False, error='Denied'))
+    async with _assignee_editor(mock_configuration, mock_user_info) as (app, _, fields):
+        assert fields.work_item and fields.work_item.edit_meta
+        del fields.work_item.edit_meta['fields']['assignee']
+        monkeypatch.setattr(app.api, 'assign_work_item', rejected)
+        fields.priority_selector.value = '2'
+        fields.assignee_selector.value = ''
+        await wait_until(lambda: fields.has_pending_changes, timeout=3)
+        fields.action_save_work_item()
+        await app.workers.wait_for_complete()
+        rejected.assert_awaited_once_with('ENG-3', None)
+        await wait_until(lambda: fields.has_pending_changes, timeout=3)
+        assert fields.priority_selector.original_value == '2'
+        assert fields._build_payload_for_update() == {'assignee_account_id': None}
 
 
 async def modify_due_date_field(pilot):

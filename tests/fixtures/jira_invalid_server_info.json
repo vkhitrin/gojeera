@@ -1,0 +1,42 @@
+{
+  "null": null,
+  "list": [],
+  "object_deployment": {
+    "deploymentType": {
+      "name": "Cloud"
+    }
+  },
+  "missing_base_url": {
+    "deploymentType": "Cloud"
+  },
+  "null_base_url": {
+    "deploymentType": " cloud ",
+    "baseUrl": null
+  },
+  "credentials_in_url": {
+    "deploymentType": "Cloud",
+    "baseUrl": "https://user:private@example.com"
+  },
+  "query_in_url": {
+    "deploymentType": "Cloud",
+    "baseUrl": "https://example.com?private"
+  },
+  "error_messages": {
+    "deploymentType": "Cloud",
+    "errorMessages": [
+      "private"
+    ]
+  },
+  "field_errors": {
+    "deploymentType": "Cloud",
+    "errors": {
+      "server": "private"
+    }
+  },
+  "null_build": {
+    "buildNumber": null
+  },
+  "invalid_build": {
+    "buildNumber": "private"
+  }
+}

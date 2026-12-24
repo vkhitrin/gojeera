@@ -23,6 +23,7 @@ from gojeera.internal.jira.session import (
 from gojeera.internal.models.jira import JiraField, JiraProject, WorkItemType, WorkItemWatchers
 from gojeera.internal.models.work_items import WorkItemComment
 from tests.support.jira_api_test_utils import build_api_with_mocked_client
+from tests.support.jira_mocks import load_fixture
 
 COMMENT_AUTHOR_RESPONSE = {
     'accountId': 'user-1',
@@ -235,6 +236,35 @@ async def test_get_my_permissions_uses_issue_context_and_permissions():
         'issueKey': 'ENG-1',
         'permissions': 'BROWSE_PROJECTS,ADD_COMMENTS',
     }
+
+
+async def test_assignees_are_scoped_to_the_work_item_and_share_only_inflight_lookups():
+    controller = APIController.__new__(APIController)
+    controller.skip_users_without_email = False
+    controller.cache = Mock()
+
+    async def assigned_users(*, work_item_key, **kwargs):
+        await checkpoint()
+        users = load_fixture('jira_assignable_users.json')
+        users[0]['accountId'] = work_item_key
+        return users
+
+    lookup = AsyncMock(side_effect=assigned_users)
+    controller.client = Mock(spec=JiraAPI, user_assignable_search=lookup)
+    responses = await asyncio.gather(
+        *(
+            controller.search_users_assignable_to_work_item(key)
+            for key in ('ENG-1', 'ENG-2', 'ENG-1')
+        )
+    )
+    assert [[user.account_id for user in result.result or []] for result in responses] == [
+        ['ENG-1'],
+        ['ENG-2'],
+        ['ENG-1'],
+    ]
+    assert lookup.await_count == 2
+    controller.cache.get_project_users.assert_not_called()
+    controller.cache.set_project_users.assert_not_called()
 
 
 async def test_get_work_item_watchers_uses_watchers_endpoint():
@@ -1053,6 +1083,22 @@ async def test_controller_validate_add_comment_permissions_reports_missing_add_c
         permissions=['BROWSE_PROJECTS', 'ADD_COMMENTS'],
     )
     add_comment.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    'permission', [None, {}, {'havePermission': False}, {'havePermission': 'false'}]
+)
+async def test_assignment_requires_an_explicit_issue_permission(permission):
+    controller = APIController.__new__(APIController)
+    client = AsyncMock()
+    controller.client = client
+    response_data = load_fixture('jira_assignment_permissions.json')
+    response_data['permissions']['ASSIGN_ISSUES'] = permission
+    client.get_my_permissions.return_value = response_data
+    response = await controller.assign_work_item('ENG-1', 'user-1')
+    assert not response.success
+    assert 'ASSIGN_ISSUES' in (response.error or '')
+    client.assign_work_item.assert_not_awaited()
 
 
 async def test_controller_validate_work_item_permissions_reports_missing_permissions():

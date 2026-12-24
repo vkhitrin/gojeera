@@ -11,6 +11,7 @@ from textual.widgets import Button, Input, Label, Select, TextArea
 from textual_tags import Tag, TagAutoComplete
 
 from gojeera.components.widgets_factory_utils import (
+    AllowedValuesParser,
     DynamicFieldsWidgets,
     DynamicFieldWrapper,
     StaticFieldsWidgets,
@@ -22,7 +23,6 @@ from gojeera.internal.jira.work_item_permissions import (
 )
 from gojeera.internal.models.jira import (
     JiraUser,
-    WorkItemPriority,
     WorkItemWatchers,
 )
 from gojeera.internal.models.updates import (
@@ -32,7 +32,6 @@ from gojeera.internal.models.updates import (
 from gojeera.internal.models.work_items import JiraWorkItem
 from gojeera.internal.store.config import CONFIGURATION
 from gojeera.utils.data.fields import FieldMode, PendingChangesWidget
-from gojeera.utils.data.mappings import get_nested
 from gojeera.widgets.button_with_metadata import ButtonWithMetadata
 from gojeera.widgets.inputs.date_input import DateInput
 from gojeera.widgets.inputs.date_time_input import DateTimeInput
@@ -572,61 +571,21 @@ class FieldEditing(FieldLayout):
         self.pending_changes_indicator.is_loading = False
 
     @staticmethod
-    def _extract_field_id_list(value: Any) -> list[str]:
-        if value is None:
-            return []
-
-        result: list[str] = []
-        if isinstance(value, list):
-            for item in value:
-                if isinstance(item, dict):
-                    item_id = item.get('id')
-                    if item_id is not None:
-                        result.append(str(item_id))
-                elif hasattr(item, 'id'):
-                    result.append(str(item.id))  # pyright: ignore[reportAttributeAccessIssue]
-                elif isinstance(item, (str, int)):
-                    result.append(str(item))
-        return result
-
-    @staticmethod
     def _extract_dynamic_current_values(work_item: JiraWorkItem) -> dict[str, Any]:
         current_values: dict[str, Any] = {}
         edit_meta_fields = work_item.edit_meta.get('fields', {}) if work_item.edit_meta else {}
 
         for field_id, field in edit_meta_fields.items():
-            field_key = field.get('key', '')
+            field_key = field.get('key') or field_id
 
             if field_id in work_item.get_custom_fields():
                 current_values[field_id] = work_item.get_custom_field_value(field_id)
             elif field_id in work_item.get_additional_fields():
                 current_values[field_id] = work_item.get_additional_field_value(field_id)
-            elif hasattr(work_item, field_key) and field_key:
+            elif hasattr(work_item, field_key):
                 current_values[field_id] = getattr(work_item, field_key)
 
         return current_values
-
-    @staticmethod
-    def _normalize_dynamic_allowed_values(allowed_values: Any) -> list[tuple[str, str]]:
-        if not isinstance(allowed_values, list):
-            return []
-
-        normalized_options: list[tuple[str, str]] = []
-        for value in allowed_values:
-            if not isinstance(value, dict):
-                continue
-
-            if 'languageCode' in value and 'displayName' in value:
-                display_value = str(value.get('displayName') or '')
-                value_id = str(value.get('languageCode') or '')
-            else:
-                display_value = str(value.get('name') or value.get('value') or '')
-                value_id = str(value.get('id') or '')
-
-            if display_value and value_id:
-                normalized_options.append((display_value, value_id))
-
-        return normalized_options
 
     @staticmethod
     def _build_dynamic_field_schema_key(field: dict[str, Any]) -> str:
@@ -784,6 +743,7 @@ class FieldEditing(FieldLayout):
             return
 
         current_values = self._extract_dynamic_current_values(updated_work_item)
+        metadata = updated_work_item.get_edit_metadata() or {}
         self._suspend_pending_change_tracking()
         try:
             for wrapper in self._iter_dynamic_field_wrappers():
@@ -817,23 +777,19 @@ class FieldEditing(FieldLayout):
                         dynamic_widget._original_value = float_value
                         dynamic_widget.value = str(float_value)
                 elif isinstance(dynamic_widget, SelectionWidget):
-                    selection_id = None
-                    if isinstance(current_value, dict):
-                        selection_id = current_value.get('id')
-                    elif current_value is not None:
-                        selection_id = str(current_value)
-
-                    if isinstance(dynamic_widget, AsyncSelectionWidget) and selection_id:
-                        options = self._normalize_dynamic_allowed_values([current_value])
-                        label = options[0][0] if options else selection_id
-                        dynamic_widget.ensure_option(label, selection_id)
-
-                    dynamic_widget._original_value = selection_id
-                    try:
-                        dynamic_widget.value = selection_id if selection_id else Select.NULL
-                    except Exception:
-                        if getattr(dynamic_widget, '_allow_blank', True):
-                            dynamic_widget.value = Select.NULL
+                    options, selection_id = AllowedValuesParser.selection_options(
+                        metadata.get(field_key, {}).get('allowedValues'), current_value
+                    )
+                    if isinstance(dynamic_widget, AsyncSelectionWidget):
+                        if selection_id:
+                            label = next(name for name, key in options if key == selection_id)
+                            dynamic_widget.ensure_option(label, selection_id)
+                        dynamic_widget._original_value = selection_id
+                        dynamic_widget.value = selection_id or Select.NULL
+                    else:
+                        dynamic_widget.set_update_options(
+                            options, selection_id, allow_blank=not dynamic_widget.required
+                        )
                 elif isinstance(dynamic_widget, (URL, TextInput)):
                     string_value = str(current_value) if current_value else ''
                     dynamic_widget._original_value = string_value
@@ -844,14 +800,15 @@ class FieldEditing(FieldLayout):
                     )
                     await dynamic_widget.set_labels(labels)
                 elif isinstance(dynamic_widget, MultiSelect):
-                    options = [
-                        (name, value_id) for name, value_id in dynamic_widget._name_to_id.items()
-                    ]
-                    original_ids = self._extract_field_id_list(current_value)
+                    options, original_ids = AllowedValuesParser.multi_select_options(
+                        metadata.get(field_key, {}).get('allowedValues'), current_value
+                    )
                     await dynamic_widget.update_options(
                         options=options,
                         original_value=original_ids,
-                        field_supports_update=dynamic_widget.update_enabled,
+                        field_supports_update=editable_fields.get(
+                            field_key, dynamic_widget.update_enabled
+                        ),
                     )
                 elif isinstance(dynamic_widget, UserPicker):
                     account_id = None
@@ -899,12 +856,7 @@ class FieldEditing(FieldLayout):
         finally:
             self._resume_pending_change_tracking()
 
-    async def _refresh_dynamic_widgets_metadata_and_options(
-        self,
-        fields_data: list[dict[str, Any]],
-        current_values: dict[str, Any],
-        editable_fields: dict[str, bool],
-    ) -> None:
+    def _refresh_dynamic_widget_metadata(self, fields_data: list[dict[str, Any]]) -> None:
         fields_by_id = {
             str(field.get('fieldId') or ''): field for field in fields_data if field.get('fieldId')
         }
@@ -925,27 +877,8 @@ class FieldEditing(FieldLayout):
                 tooltip=tooltip,
             )
 
-            dynamic_widget = wrapper.widget
-            if dynamic_widget is None:
-                continue
-
-            if isinstance(dynamic_widget, AsyncSelectionWidget):
-                dynamic_widget.refresh_options()
-            elif isinstance(dynamic_widget, SelectionWidget):
-                options = self._normalize_dynamic_allowed_values(field_data.get('allowedValues'))
-                dynamic_widget.set_options(options)
-            elif isinstance(dynamic_widget, MultiSelect) and not isinstance(
-                dynamic_widget, WorkItemLabels
-            ):
-                options = self._normalize_dynamic_allowed_values(field_data.get('allowedValues'))
-                original_ids = self._extract_field_id_list(current_values.get(field_key))
-                await dynamic_widget.update_options(
-                    options=options,
-                    original_value=original_ids,
-                    field_supports_update=editable_fields.get(
-                        field_key, dynamic_widget.update_enabled
-                    ),
-                )
+            if isinstance(wrapper.widget, AsyncSelectionWidget):
+                wrapper.widget.refresh_options()
 
     def _field_changed(self, changed_fields: set[str] | None, *field_keys: str | None) -> bool:
         if changed_fields is None:
@@ -996,16 +929,6 @@ class FieldEditing(FieldLayout):
             else:
                 self.notify('Successfully transitioned the work item status.', title=work_item_key)
 
-    def _update_priority_selection(self, priority_id: str) -> None:
-        normalized_priority_id = str(priority_id)
-        self.priority_selector.value = normalized_priority_id
-        self.priority_selector._original_value = normalized_priority_id
-
-    def _clear_priority_selection(self) -> None:
-        self.priority_selector._original_value = None
-        if getattr(self.priority_selector, '_allow_blank', True):
-            self.priority_selector.clear()
-
     def _update_assignee_selection(self, assignee_id: str) -> None:
         self.assignee_selector.value = assignee_id
         self.assignee_selector.original_value = assignee_id
@@ -1027,28 +950,14 @@ class FieldEditing(FieldLayout):
             return None
         return (display_name, current_assignee.account_id)
 
-    def _setup_priority_selector(
-        self, work_item_edit_meta: dict | None, work_item_priority: WorkItemPriority
-    ) -> None:
-        if work_item_edit_meta:
-            if not (priority_field := get_nested(work_item_edit_meta, 'fields', 'priority')):
-                self.priority_selector.update_enabled = False
-            else:
-                priorities: list[tuple[str, str]] = []
-                for v in priority_field.get('allowedValues', []):
-                    priorities.append((v.get('name'), v.get('id')))
-
-                if not priorities:
-                    self.priority_selector.update_enabled = False
-                    return
-
-                self.priority_selector.set_options(priorities)
-                self.priority_selector.update_enabled = True
-
-                if work_item_priority:
-                    self._update_priority_selection(work_item_priority.id)
-        else:
-            self.priority_selector.update_enabled = False
+    def _setup_priority_selector(self, work_item: JiraWorkItem) -> None:
+        metadata = (work_item.get_edit_metadata() or {}).get('priority') or {}
+        allowed = metadata.get('allowedValues')
+        options, selected = AllowedValuesParser.selection_options(allowed, work_item.priority)
+        self.priority_selector.set_update_options(options, selected, allow_blank=False)
+        self.priority_selector.update_enabled = bool(
+            selected and allowed and 'set' in (metadata.get('operations') or ())
+        )
 
     async def watch_clear_form(self, clear: bool = False) -> None:
         if not clear or self._loading_form:
@@ -1072,7 +981,7 @@ class FieldEditing(FieldLayout):
                     status_selector.disabled = False
                 self.assignee_selector.value = UNASSIGNED_VALUE
                 self.assignee_selector.original_value = None
-                self._clear_priority_selection()
+                self.priority_selector.set_update_options([], None, allow_blank=False)
                 self.priority_selector.update_enabled = False
                 self.work_item_due_date_field.set_original_value(None)
                 self.work_item_labels_widget.update_enabled = False
@@ -1263,7 +1172,7 @@ class FieldEditing(FieldLayout):
                 ):
                     continue
 
-                if not wrapper.value_has_changed:
+                if not wrapper.update_enabled or not wrapper.value_has_changed:
                     continue
 
                 field_key = wrapper.jira_field_key
@@ -1371,30 +1280,40 @@ class FieldEditing(FieldLayout):
 
     async def toggle_work_item_flag(self) -> None:
         """Toggle the loaded work item's Jira flag state."""
-        if not self.work_item:
+        item = self.work_item
+        if not item or item.id in self._pending_flag_saves:
             return
 
-        self.flag_button.disabled = True
         should_flag = not self._current_work_item_flagged_state()
         application = cast('JiraApp', self.app)
-        response = await application.api.set_work_item_flagged(self.work_item, should_flag)
-        if not response.success:
-            self.notify(
-                f'Failed to update flag state: {response.error}',
-                severity='error',
-                title=self.work_item.key,
-            )
-            self._sync_flag_button(self.work_item)
-            return
+        self._pending_flag_saves.add(item.id)
+        self.flag_button.disabled = True
+        try:
+            response = await application.api.set_work_item_flagged(item, should_flag)
+            if not response.success:
+                self.notify(
+                    f'Failed to update flag state: {response.error}',
+                    severity='error',
+                    title=item.key,
+                )
+                return
 
-        self._flagged_state = should_flag
-        self.work_item.flagged = should_flag
-        self._sync_flag_button(self.work_item)
-        self.post_message(WorkItemUpdated(self.work_item))
-        self.notify(
-            'Work item flagged' if should_flag else 'Work item unflagged',
-            title=self.work_item.key,
-        )
+            # Navigation can finish before Jira responds. Only update the saved item.
+            item.flagged = should_flag
+            current = self.work_item
+            if current and current.id == item.id:
+                current.flagged = should_flag
+                self._flagged_state = should_flag
+                item = current
+            self.post_message(WorkItemUpdated(item))
+            self.notify(
+                'Work item flagged' if should_flag else 'Work item unflagged',
+                title=item.key,
+            )
+        finally:
+            self._pending_flag_saves.discard(item.id)
+            if self._form_available and self.work_item and self.work_item.id == item.id:
+                self._sync_flag_button(self.work_item)
 
     def _sync_watchers_action(self, work_item: JiraWorkItem | None) -> None:
         if not self.is_mounted:
@@ -1516,7 +1435,7 @@ class FieldEditing(FieldLayout):
 
         is_flagged = self._current_work_item_flagged_state()
         button.label = FLAGGED_GLYPH if is_flagged else UNFLAGGED_GLYPH
-        button.disabled = False
+        button.disabled = work_item.id in self._pending_flag_saves
 
     def _current_work_item_flagged_state(self) -> bool:
         if self._flagged_state is not None:
@@ -1527,25 +1446,30 @@ class FieldEditing(FieldLayout):
             return self.work_item.flagged
         return self._work_item_is_flagged(self.work_item)
 
-    async def _refresh_flag_button_state(self, work_item_key: str) -> None:
-        self._sync_flag_button(self.work_item)
+    async def _refresh_flag_button_state(self, item: JiraWorkItem) -> None:
         try:
             application = cast('JiraApp', self.app)
-            response = await application.api.get_work_item_flagged_state(work_item_key)
-            if response.success and self.work_item and self.work_item.key == work_item_key:
-                is_flagged = bool(response.result)
-                self._flagged_state = is_flagged
-                self.work_item.flagged = is_flagged
+            response = await application.api.get_work_item_flagged_state(item.key)
         except Exception:
             logger.debug('Failed to refresh flag button state', exc_info=True)
+            return
 
-        if self.work_item and self.work_item.key == work_item_key:
-            self._sync_flag_button(self.work_item)
+        # A newer save or reload takes precedence over this initial lookup.
+        if (
+            response.success
+            and self._form_available
+            and self.work_item is item
+            and item.flagged is None
+        ):
+            self._flagged_state = item.flagged = bool(response.result)
+            self._sync_flag_button(item)
 
     def _start_flag_button_state_refresh_if_needed(self, work_item: JiraWorkItem) -> None:
         if work_item.flagged is not None:
             return
-        self.run_worker(self._refresh_flag_button_state(work_item.key), exclusive=False)
+        self.run_worker(
+            self._refresh_flag_button_state(work_item), group='work-item-flag', exclusive=True
+        )
 
     @staticmethod
     def _work_item_is_flagged(

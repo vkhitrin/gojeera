@@ -511,6 +511,15 @@ class SearchWorkspace(App):
             count = max(count, self._comments_total)
         self._update_information_tab_badge('tab-comments', count)
 
+    def comments_for_work_item(self, work_item_key: str | None) -> WorkItemCommentsWidget | None:
+        """Find the matching list even if a saved comment's original row has been removed."""
+        from gojeera.components.work_item.work_item_comments import WorkItemCommentsWidget
+
+        widget = self.query_one_optional(WorkItemCommentsWidget)
+        if widget is None or widget.work_item_key != work_item_key:
+            return None
+        return widget
+
     def adjust_loaded_comment_total(self, work_item_key: str, delta: int) -> None:
         if (
             self.current_loaded_work_item_key != work_item_key
@@ -590,7 +599,10 @@ class SearchWorkspace(App):
         return None
 
     async def on_work_item_updated(self, message: WorkItemUpdated) -> None:
-        await self.search_results_list.update_work_item_in_list(message.work_item)
+        # A save can finish while the results pane is being unmounted.
+        results = self.query_one_optional(WorkItemSearchResultsScroll)
+        if results is not None:
+            await results.update_work_item_in_list(message.work_item)
 
     async def _search_work_items(
         self,

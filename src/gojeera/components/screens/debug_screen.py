@@ -112,7 +112,7 @@ class DebugInfoScreen(ExtendedModalScreen[None]):
                         yield Static(id='application-content')
                 with TabPane('Configuration', id='tab-config'):
                     with VerticalScroll(id='config-scroll'):
-                        yield Static(id='config-content')
+                        yield Static(id='config-content', markup=False)
                 with TabPane('Server Info', id='tab-server'):
                     with VerticalScroll(id='server-scroll'):
                         yield Static(id='server-content')

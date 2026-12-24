@@ -58,6 +58,22 @@ class SelectionWidget(VimSelect, fields.BaseField, fields.BaseUpdateField):
             field_supports_update=field_supports_update,
         )
 
+    def set_update_options(
+        self,
+        options: list[tuple[str, str]],
+        original_value: str | None,
+        *,
+        allow_blank: bool,
+    ) -> None:
+        """Reset a reused picker without auto-selecting a value for an empty Jira field."""
+        fields.require_update_mode(self.mode, 'set_update_options()')
+        # Textual uses this flag when rebuilding the legal values in set_options.
+        # A field may have become required after an older item was created.
+        self._allow_blank = allow_blank or original_value is None
+        self._original_value = original_value
+        self.set_options(options)
+        self.value = original_value or Select.NULL
+
     def get_value_for_update(self) -> dict | str | None:
         fields.require_update_mode(self.mode, 'get_value_for_update()')
         if self.value_key is None:

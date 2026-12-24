@@ -212,6 +212,8 @@ class WorkItemBreadcrumb(Horizontal, can_focus=False):
             return
 
         if response.success:
+            if self._work_item is not work_item:
+                return
             self._refresh_loaded_work_item_parent_fields(work_item, parent_key)
             self.notify(f'Parent updated for {work_item.key}', title=work_item.key)
             self.run_worker(
